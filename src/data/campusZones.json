@@ -1,0 +1,128 @@
+[
+  {
+    "id": "LECTURE_HALL_1",
+    "name": "Lecture Hall 1",
+    "type": "ACADEMIC",
+    "lat": 12.9718,
+    "lng": 77.5942,
+    "svg_x": 140,
+    "svg_y": 130,
+    "downstream_desk_id": "ACADEMIC_GUARD_DESK",
+    "neighbors": [
+      { "zone_id": "LECTURE_HALL_2", "walk_minutes": 2 },
+      { "zone_id": "ACADEMIC_GUARD_DESK", "walk_minutes": 3 },
+      { "zone_id": "CENTRAL_LIBRARY", "walk_minutes": 4 }
+    ]
+  },
+  {
+    "id": "LECTURE_HALL_2",
+    "name": "Lecture Hall 2",
+    "type": "ACADEMIC",
+    "lat": 12.9722,
+    "lng": 77.5951,
+    "svg_x": 300,
+    "svg_y": 110,
+    "downstream_desk_id": "ACADEMIC_GUARD_DESK",
+    "neighbors": [
+      { "zone_id": "LECTURE_HALL_1", "walk_minutes": 2 },
+      { "zone_id": "ACADEMIC_GUARD_DESK", "walk_minutes": 2 },
+      { "zone_id": "CENTRAL_LIBRARY", "walk_minutes": 3 }
+    ]
+  },
+  {
+    "id": "CENTRAL_LIBRARY",
+    "name": "Central Library",
+    "type": "ACADEMIC",
+    "lat": 12.9711,
+    "lng": 77.596,
+    "svg_x": 470,
+    "svg_y": 150,
+    "downstream_desk_id": "ACADEMIC_GUARD_DESK",
+    "neighbors": [
+      { "zone_id": "LECTURE_HALL_1", "walk_minutes": 4 },
+      { "zone_id": "LECTURE_HALL_2", "walk_minutes": 3 },
+      { "zone_id": "ACADEMIC_GUARD_DESK", "walk_minutes": 2 },
+      { "zone_id": "MESS_CANTEEN", "walk_minutes": 5 },
+      { "zone_id": "STUDENT_ACTIVITY_CENTER", "walk_minutes": 4 }
+    ]
+  },
+  {
+    "id": "ACADEMIC_GUARD_DESK",
+    "name": "Academic Guard Desk",
+    "type": "SECURITY_DESK",
+    "lat": 12.9708,
+    "lng": 77.5948,
+    "svg_x": 280,
+    "svg_y": 230,
+    "downstream_desk_id": "MAIN_GATE_SECURITY",
+    "neighbors": [
+      { "zone_id": "LECTURE_HALL_1", "walk_minutes": 3 },
+      { "zone_id": "LECTURE_HALL_2", "walk_minutes": 2 },
+      { "zone_id": "CENTRAL_LIBRARY", "walk_minutes": 2 },
+      { "zone_id": "MAIN_GATE_SECURITY", "walk_minutes": 5 },
+      { "zone_id": "MESS_CANTEEN", "walk_minutes": 4 }
+    ]
+  },
+  {
+    "id": "MESS_CANTEEN",
+    "name": "Mess & Canteen",
+    "type": "DINING",
+    "lat": 12.9698,
+    "lng": 77.5966,
+    "svg_x": 500,
+    "svg_y": 270,
+    "downstream_desk_id": "MAIN_GATE_SECURITY",
+    "neighbors": [
+      { "zone_id": "CENTRAL_LIBRARY", "walk_minutes": 5 },
+      { "zone_id": "ACADEMIC_GUARD_DESK", "walk_minutes": 4 },
+      { "zone_id": "HOSTEL_BLOCK_A", "walk_minutes": 3 },
+      { "zone_id": "STUDENT_ACTIVITY_CENTER", "walk_minutes": 3 }
+    ]
+  },
+  {
+    "id": "HOSTEL_BLOCK_A",
+    "name": "Hostel Block A",
+    "type": "HOSTEL",
+    "lat": 12.9688,
+    "lng": 77.5974,
+    "svg_x": 640,
+    "svg_y": 290,
+    "downstream_desk_id": "MAIN_GATE_SECURITY",
+    "neighbors": [
+      { "zone_id": "MESS_CANTEEN", "walk_minutes": 3 },
+      { "zone_id": "STUDENT_ACTIVITY_CENTER", "walk_minutes": 4 },
+      { "zone_id": "MAIN_GATE_SECURITY", "walk_minutes": 6 }
+    ]
+  },
+  {
+    "id": "STUDENT_ACTIVITY_CENTER",
+    "name": "Student Activity Center",
+    "type": "COMMON",
+    "lat": 12.9695,
+    "lng": 77.5952,
+    "svg_x": 400,
+    "svg_y": 340,
+    "downstream_desk_id": "MAIN_GATE_SECURITY",
+    "neighbors": [
+      { "zone_id": "CENTRAL_LIBRARY", "walk_minutes": 4 },
+      { "zone_id": "MESS_CANTEEN", "walk_minutes": 3 },
+      { "zone_id": "HOSTEL_BLOCK_A", "walk_minutes": 4 },
+      { "zone_id": "MAIN_GATE_SECURITY", "walk_minutes": 4 }
+    ]
+  },
+  {
+    "id": "MAIN_GATE_SECURITY",
+    "name": "Main Gate Security",
+    "type": "SECURITY_DESK",
+    "lat": 12.9685,
+    "lng": 77.5936,
+    "svg_x": 160,
+    "svg_y": 340,
+    "downstream_desk_id": "MAIN_GATE_SECURITY",
+    "neighbors": [
+      { "zone_id": "ACADEMIC_GUARD_DESK", "walk_minutes": 5 },
+      { "zone_id": "STUDENT_ACTIVITY_CENTER", "walk_minutes": 4 },
+      { "zone_id": "HOSTEL_BLOCK_A", "walk_minutes": 6 }
+    ]
+  }
+]
