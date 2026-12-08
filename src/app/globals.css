@@ -1,51 +1,74 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #020617;
-  --bg-surface: #0f172a;
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --border-subtle: #334155;
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --accent-indigo: #6366f1;
 }
 
 body {
-  background-color: var(--bg-page);
+  background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family:
+    var(--font-inter),
     system-ui,
     -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
     sans-serif;
   line-height: 1.5;
+  overflow-x: hidden;
 }
 
-/* WCAG 2.1 AA Skip-to-content link */
-.skip-link {
-  position: absolute;
-  left: -9999px;
-  top: 0;
-  z-index: 100;
-  background-color: #fbbf24;
-  color: #020617;
-  padding: 0.75rem 1.25rem;
-  font-weight: 800;
-  border-radius: 0 0 0.5rem 0;
+h1,
+h2,
+h3,
+h4 {
+  font-family:
+    var(--font-jakarta),
+    system-ui,
+    -apple-system,
+    sans-serif;
+  letter-spacing: -0.025em;
+  scroll-margin-top: 5rem;
+  text-wrap: balance;
 }
 
-.skip-link:focus {
-  left: 0.5rem;
-  top: 0.5rem;
-  outline: 3px solid #ffffff;
-  outline-offset: 2px;
+code,
+pre,
+.font-mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
+button,
+a {
+  touch-action: manipulation;
+}
+
+.obsidian-spotlight {
+  background-image: radial-gradient(
+    65% 420px at 50% 0%,
+    rgba(99, 102, 241, 0.14) 0%,
+    rgba(9, 9, 11, 0) 100%
+  );
+}
+
+/* Keyboard focus styles */
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #fbbf24;
+  outline: 2px solid #818cf8;
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

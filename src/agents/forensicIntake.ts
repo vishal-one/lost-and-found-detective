@@ -27,12 +27,13 @@ import { getStore, type DetectiveStore } from "@/services/store";
  */
 export const FORENSIC_INTAKE_SYSTEM_INSTRUCTION = `You are the Forensic Intake Agent for a campus Lost & Found Detective system.
 Analyze the provided image (if any) and user text (which may be in English, Hinglish, Hindi, or Telugu-English).
-Extract FIVE layers in a single strict JSON object:
+Extract SIX layers in a single strict JSON object:
 1. public_summary: High-level safe traits only (category, primary color, general brand hint, normalized campus zone, clean English summary). NEVER include secret scuffs, stickers, or card numbers here.
 2. hidden_fingerprint: Micro-defects (scratches, dents, ink marks, scuffs), distinctive markers (stickers, keychains, missing parts), and visible interior contents strictly reserved for blind ownership verification.
 3. extracted_identity: Run OCR for any visible student name, roll number, ID number, or department label.
 4. pii_bounding_boxes: Detect normalized [0..1000] bounding boxes (ymin, xmin, ymax, xmax) around any sensitive PII: ID numbers, barcodes/QR codes, debit/credit card numbers, phone numbers, home addresses, and human faces.
-5. urgency: Mark CRITICAL for wallets, phones, laptops, ID cards, passports, or keys, and provide 3-4 immediate actionable panic_checklist steps (e.g., freeze UPI/cards, trigger Find My Device, submit CCTV request). Otherwise mark STANDARD.`;
+5. secret_detail_bounding_boxes: Detect normalized [0..1000] bounding boxes (ymin, xmin, ymax, xmax) around distinctive verification clues (stickers, scratches, dents, tags, engravings, interior items) so they can be selectively masked while keeping the rest of the product clear.
+6. urgency: Mark CRITICAL for wallets, phones, laptops, ID cards, passports, or keys, and provide 3-4 immediate actionable panic_checklist steps (e.g., freeze UPI/cards, trigger Find My Device, submit CCTV request). Otherwise mark STANDARD.`;
 
 const INTAKE_ANALYSIS_JSON_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -80,6 +81,20 @@ const INTAKE_ANALYSIS_JSON_SCHEMA: Record<string, unknown> = {
       required: ["has_identity", "full_name", "roll_or_id_number", "department_hint"],
     },
     pii_bounding_boxes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          ymin: { type: "number" },
+          xmin: { type: "number" },
+          ymax: { type: "number" },
+          xmax: { type: "number" },
+        },
+        required: ["label", "ymin", "xmin", "ymax", "xmax"],
+      },
+    },
+    secret_detail_bounding_boxes: {
       type: "array",
       items: {
         type: "object",
@@ -265,6 +280,10 @@ function buildFallbackAnalysis(input: CreateItemRequest): IntakeAnalysis {
       input.image_base64 && hasIdentity
         ? [{ label: "Identity Text Region", ymin: 350, xmin: 220, ymax: 700, xmax: 820 }]
         : [],
+    secret_detail_bounding_boxes:
+      input.image_base64 && defectSentences.length > 0
+        ? [{ label: "Verification Clue", ymin: 540, xmin: 560, ymax: 760, xmax: 820 }]
+        : [],
     urgency: {
       level: isCritical ? "CRITICAL" : "STANDARD",
       reason: isCritical
@@ -369,7 +388,9 @@ export async function runForensicIntake(
     embedding = computeDeterministicDemoEmbedding(corpus);
   }
 
-  const sanitizedBoxes = sanitizeBoundingBoxes(analysis.pii_bounding_boxes);
+  const sanitizedPiiBoxes = sanitizeBoundingBoxes(analysis.pii_bounding_boxes);
+  const sanitizedSecretBoxes = sanitizeBoundingBoxes(analysis.secret_detail_bounding_boxes ?? []);
+  const totalMaskedTargetCount = sanitizedPiiBoxes.length + sanitizedSecretBoxes.length;
   let rawDataUrl: string | null = null;
   let publicDataUrl: string | null = null;
   let piiRedactedCount = 0;
@@ -378,15 +399,15 @@ export async function runForensicIntake(
     const cleanBase64 = input.image_base64.replace(/^data:image\/[a-z+]+;base64,/i, "");
     rawDataUrl = `data:${input.image_mime_type};base64,${cleanBase64}`;
 
-    if (sanitizedBoxes.length > 0) {
+    if (totalMaskedTargetCount > 0) {
       try {
         const buffer = Buffer.from(cleanBase64, "base64");
-        const redacted = await redactImagePii(buffer, sanitizedBoxes);
+        const redacted = await redactImagePii(buffer, sanitizedPiiBoxes, sanitizedSecretBoxes);
         publicDataUrl = `data:image/webp;base64,${redacted.redactedBuffer.toString("base64")}`;
         piiRedactedCount = redacted.redactedCount;
       } catch {
         publicDataUrl = rawDataUrl;
-        piiRedactedCount = sanitizedBoxes.length;
+        piiRedactedCount = totalMaskedTargetCount;
       }
     } else {
       publicDataUrl = rawDataUrl;
@@ -408,7 +429,8 @@ export async function runForensicIntake(
       ...analysis.public_summary,
       zone_normalized: input.zone_id,
     },
-    pii_bounding_boxes: sanitizedBoxes,
+    pii_bounding_boxes: sanitizedPiiBoxes,
+    secret_detail_bounding_boxes: sanitizedSecretBoxes,
     pii_redacted_count: piiRedactedCount,
     urgency: analysis.urgency,
     image_data_url: publicDataUrl,

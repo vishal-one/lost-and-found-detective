@@ -231,6 +231,7 @@ function buildDemoIntakeAnalysis(input: CreateItemRequest): IntakeAnalysis {
       input.image_base64 && hasIdentity
         ? [{ label: "Identity Text Region", ymin: 350, xmin: 220, ymax: 700, xmax: 820 }]
         : [],
+    secret_detail_bounding_boxes: [],
     urgency: {
       level: isCritical ? "CRITICAL" : "STANDARD",
       reason: isCritical

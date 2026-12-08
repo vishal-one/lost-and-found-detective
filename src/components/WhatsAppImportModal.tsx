@@ -2,7 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import { MessageSquareText, Sparkles, X } from "lucide-react";
+import { VoiceInputButton } from "@/components/VoiceInputButton";
 import { SAMPLE_WHATSAPP_CHAT } from "@/data/demoSeed";
+import { formatZoneName } from "@/lib/formatters";
 import type { AgentTraceEvent, CampusZone, MatchCandidate, PublicItem } from "@/schemas/detective";
 
 interface WhatsAppImportModalProps {
@@ -72,43 +74,49 @@ export function WhatsAppImportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="wa-modal-title"
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
     >
-      <div className="w-full max-w-2xl rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-6 space-y-4">
+      <div className="w-full max-w-2xl rounded-2xl bg-[#111114] border border-white/10 shadow-2xl p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h2 id="wa-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
-            <MessageSquareText className="w-5 h-5 text-amber-300" aria-hidden="true" />
-            Import WhatsApp Chaos
+            <MessageSquareText className="w-5 h-5 text-indigo-400" aria-hidden="true" />
+            Import WhatsApp Chat
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close WhatsApp import modal"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <p className="text-sm text-slate-300">
-          Agent 1 filters memes, banter, and spam from messy hostel/campus WhatsApp exports,
-          extracting genuine Hinglish &amp; English Lost/Found reports and triggering instant
-          matches.
+        <p className="text-sm text-zinc-300">
+          TraceBack filters memes, banter, and spam from messy campus WhatsApp exports, extracting
+          genuine Lost/Found reports and triggering instant spatial matching.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="wa-chat-input" className="text-sm font-semibold text-slate-100">
+            <label htmlFor="wa-chat-input" className="text-sm font-medium text-zinc-100">
               Raw WhatsApp Chat Transcript
             </label>
-            <button
-              type="button"
-              onClick={() => setRawChat(SAMPLE_WHATSAPP_CHAT)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold focus-visible:ring-2 focus-visible:ring-amber-400"
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Load Sample Hostel Chat</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <VoiceInputButton
+                compact
+                label="Dictate WhatsApp chat log"
+                onTranscript={(text) => setRawChat((prev) => (prev ? `${prev}\n${text}` : text))}
+              />
+              <button
+                type="button"
+                onClick={() => setRawChat(SAMPLE_WHATSAPP_CHAT)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-200 border border-indigo-400/30 text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Load Sample Hostel Chat</span>
+              </button>
+            </div>
           </div>
 
           <textarea
@@ -118,13 +126,13 @@ export function WhatsAppImportModal({
             value={rawChat}
             onChange={(e) => setRawChat(e.target.value)}
             placeholder="Paste messy WhatsApp group chat lines here..."
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-2 focus-visible:ring-indigo-400"
           />
 
           <div className="max-w-xs">
             <label
               htmlFor="wa-default-zone"
-              className="block text-sm font-semibold text-slate-100 mb-1"
+              className="block text-sm font-medium text-zinc-100 mb-1"
             >
               Fallback Campus Zone
             </label>
@@ -132,11 +140,11 @@ export function WhatsAppImportModal({
               id="wa-default-zone"
               value={defaultZone}
               onChange={(e) => setDefaultZone(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             >
               {zones.map((z) => (
                 <option key={z.id} value={z.id}>
-                  {z.name}
+                  {formatZoneName(z.id)}
                 </option>
               ))}
             </select>
@@ -145,26 +153,26 @@ export function WhatsAppImportModal({
           {errorMsg ? (
             <p
               role="alert"
-              className="text-sm font-semibold text-rose-200 bg-rose-950 p-2.5 rounded"
+              className="text-sm font-medium text-rose-200 bg-rose-500/15 border border-rose-500/30 p-3 rounded-xl"
             >
               {errorMsg}
             </p>
           ) : null}
 
-          <div className="flex justify-end gap-3">
+          <div className="flex justify-end gap-3 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-semibold border border-slate-600"
+              className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 text-sm font-medium border border-white/10 transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || rawChat.trim().length < 10}
-              className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-sm font-bold"
+              className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold transition"
             >
-              {submitting ? "Filtering & Matching..." : "Extract & Run Autonomous Match"}
+              {submitting ? "Filtering & Matching..." : "Extract & Run Match"}
             </button>
           </div>
         </form>

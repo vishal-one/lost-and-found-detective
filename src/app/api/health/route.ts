@@ -8,7 +8,7 @@ import { getStore } from "@/services/store";
 export async function GET(): Promise<NextResponse> {
   const config = getServerConfig();
   const store = getStore();
-  const firebaseActive = isFirestoreActive();
+  const firebaseActive = store.mode === "firebase" && isFirestoreActive();
   const geminiActive = isGeminiConfigured();
 
   return NextResponse.json({
@@ -25,6 +25,6 @@ export async function GET(): Promise<NextResponse> {
     gemini_configured: geminiActive,
     gemini_model: config.geminiModel,
     embedding_model: config.geminiEmbeddingModel,
-    demo_mode: config.demoMode,
+    demo_mode: !firebaseActive,
   });
 }

@@ -61,7 +61,7 @@ describe("Lost & Found Detective API Integration", () => {
     expect(rawJson).not.toContain("Ananya Sharma");
 
     // 3. Verify matches and proactive notifications were generated
-    const matchesRes = await getMatches();
+    const matchesRes = await getMatches(new Request("http://localhost/api/matches"));
     const matchesData = await matchesRes.json();
     expect(matchesData.matches.length).toBeGreaterThanOrEqual(2);
 

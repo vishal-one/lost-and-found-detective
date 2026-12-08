@@ -59,6 +59,7 @@ export const IntakeAnalysisSchema = z.object({
     department_hint: z.string().max(100).nullable(),
   }),
   pii_bounding_boxes: z.array(PiiBoundingBoxSchema).max(15),
+  secret_detail_bounding_boxes: z.array(PiiBoundingBoxSchema).max(15).optional().default([]),
   urgency: z.object({
     level: z.enum(["CRITICAL", "STANDARD"]),
     reason: z.string().min(2).max(300),
@@ -197,6 +198,83 @@ export const VerifyRespondRequestSchema = z.object({
 export type VerifyRespondRequest = z.infer<typeof VerifyRespondRequestSchema>;
 
 /**
+ * Validates escalating a verification session directly to Campus Management for in-person review.
+ */
+export const VerifyEscalateRequestSchema = z.object({
+  verification_id: z.string().trim().min(1).max(120),
+  found_item_id: z.string().trim().min(1).max(120),
+  reason: z.string().trim().min(10).max(1000),
+  contact_info: z.string().trim().min(3).max(120),
+  in_person_proof_note: z.string().trim().max(500).optional(),
+});
+
+export type VerifyEscalateRequest = z.infer<typeof VerifyEscalateRequestSchema>;
+
+export const ALLOWED_AUDIO_MIME_TYPES = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+] as const;
+
+export const MAX_AUDIO_DECODED_BYTES = 3 * 1024 * 1024;
+
+/**
+ * Validates cross-browser MediaRecorder audio payloads for Gemini transcription.
+ * Strips codec suffixes (e.g., `audio/webm;codecs=opus` -> `audio/webm`) and enforces 3 MB max.
+ */
+export const TranscribeRequestSchema = z
+  .object({
+    audio_base64: z.string().trim().min(1, "Audio recording is empty."),
+    mime_type: z
+      .string()
+      .trim()
+      .min(1, "Audio MIME type is required.")
+      .transform((val) => val.split(";")[0]?.trim().toLowerCase() ?? ""),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      !ALLOWED_AUDIO_MIME_TYPES.includes(
+        data.mime_type as (typeof ALLOWED_AUDIO_MIME_TYPES)[number],
+      )
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mime_type"],
+        message: `Unsupported audio MIME type '${data.mime_type}'. Allowed: ${ALLOWED_AUDIO_MIME_TYPES.join(", ")}.`,
+      });
+    }
+
+    const cleaned = data.audio_base64.replace(/^data:.*?;base64,/i, "").replace(/\s+/g, "");
+    if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["audio_base64"],
+        message: "audio_base64 must be valid base64-encoded audio.",
+      });
+      return;
+    }
+
+    const decodedBytes = Buffer.from(cleaned, "base64").byteLength;
+    if (decodedBytes <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["audio_base64"],
+        message: "Decoded audio payload cannot be empty.",
+      });
+    } else if (decodedBytes > MAX_AUDIO_DECODED_BYTES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["audio_base64"],
+        message: "Decoded audio exceeds 3 MB limit.",
+      });
+    }
+  });
+
+export type TranscribeRequest = z.infer<typeof TranscribeRequestSchema>;
+
+/**
  * Structured output schema for blind verification question generation (Phase A).
  */
 export const BlindQuestionsSchema = z.object({
@@ -295,6 +373,7 @@ export interface PublicItem {
   reporter_uid: string;
   public_summary: IntakeAnalysis["public_summary"];
   pii_bounding_boxes: PiiBoundingBox[];
+  secret_detail_bounding_boxes?: PiiBoundingBox[];
   pii_redacted_count: number;
   urgency: IntakeAnalysis["urgency"];
   image_data_url: string | null;
@@ -359,6 +438,13 @@ export interface VerificationSession {
   lost_item_id: string | null;
   claimant_uid: string;
   status: "IN_PROGRESS" | "VERIFIED" | "ESCALATED_ADMIN" | "REJECTED";
+  escalation_source?: "AI_GRAY_ZONE" | "ANTI_SCAM_GUARD" | "USER_REQUESTED";
+  ticket_code?: string | null;
+  user_escalation_reason?: string | null;
+  user_contact_info?: string | null;
+  in_person_proof_note?: string | null;
+  assigned_desk?: string | null;
+  admin_note?: string | null;
   confidence_score: number;
   points_score?: number;
   rubric_scores?: {

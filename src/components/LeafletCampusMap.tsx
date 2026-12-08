@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import { MapPin, Navigation } from "lucide-react";
+import { formatZoneName } from "@/lib/formatters";
 import type { CampusZone, MatchCandidate, PublicItem } from "@/schemas/detective";
 
 interface LeafletCampusMapProps {
@@ -13,9 +14,7 @@ interface LeafletCampusMapProps {
 }
 
 /**
- * Interactive Leaflet Campus Drift Map (dynamically imported with `ssr: false`).
- * Renders zone circle markers, item counts, downstream security desk drift polylines,
- * and a keyboard-accessible zone button bar for WCAG 2.1 AA compliance.
+ * Interactive Leaflet Campus Drift Map (dynamically imported with `ssr: false` only when Map tab is selected).
  */
 export default function LeafletCampusMap({ zones, items, matches }: LeafletCampusMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -42,7 +41,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
 
     const zoneMap = new Map(zones.map((z) => [z.id, z]));
 
-    // Draw downstream security-desk drift arrows
+    // Draw downstream security-desk drift routes
     for (const zone of zones) {
       const target = zoneMap.get(zone.downstream_desk_id);
       if (target && target.id !== zone.id) {
@@ -52,7 +51,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
             [target.lat, target.lng],
           ],
           {
-            color: "#fbbf24",
+            color: "#818cf8",
             weight: 2.5,
             dashArray: "6 6",
             opacity: 0.75,
@@ -76,19 +75,18 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
       }
     }
 
-    // Zone pins
     for (const zone of zones) {
       const count = items.filter((i) => i.zone_id === zone.id).length;
       const isDesk = zone.type === "SECURITY_DESK";
       const marker = L.circleMarker([zone.lat, zone.lng], {
         radius: isDesk ? 13 : 10,
-        color: isDesk ? "#fbbf24" : "#38bdf8",
-        fillColor: isDesk ? "#b45309" : "#0369a1",
+        color: isDesk ? "#34d399" : "#818cf8",
+        fillColor: isDesk ? "#059669" : "#4f46e5",
         fillOpacity: 0.9,
         weight: 2.5,
       }).addTo(map);
 
-      marker.bindTooltip(`${zone.name}: ${count} item(s)`, {
+      marker.bindTooltip(`${formatZoneName(zone.id)}: ${count} item(s)`, {
         direction: "top",
         offset: [0, -8],
       });
@@ -108,7 +106,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl overflow-hidden border border-slate-700 bg-slate-900">
+      <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#111114]">
         <div
           ref={containerRef}
           aria-label="Interactive Campus Drift Map"
@@ -116,14 +114,14 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
         />
       </div>
 
-      <div className="rounded-xl bg-slate-900 border border-slate-700 p-4 space-y-3">
+      <div className="rounded-2xl bg-[#111114] border border-white/10 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-            <Navigation className="w-4 h-4 text-amber-300" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
+            <Navigation className="w-4 h-4 text-indigo-400" aria-hidden="true" />
             Keyboard-Accessible Zone Inspector
           </h3>
-          <span className="text-xs text-slate-300">
-            Dashed Amber = Security Desk Drift • Solid Emerald = Active Match Path
+          <span className="text-xs text-zinc-400">
+            Dashed Indigo = Security Desk Drift · Solid Emerald = Active Match Path
           </span>
         </div>
 
@@ -140,15 +138,15 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
                   setSelectedZoneId(zone.id);
                   mapRef.current?.panTo([zone.lat, zone.lng]);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   active
-                    ? "bg-amber-400 text-slate-950 border-amber-300"
-                    : "bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700"
+                    ? "bg-indigo-600 text-white border-indigo-500"
+                    : "bg-[#09090B] text-zinc-200 border-white/10 hover:border-indigo-400/40"
                 }`}
               >
                 <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  {zone.name} ({count})
+                  {formatZoneName(zone.id)} ({count})
                 </span>
               </button>
             );
@@ -156,9 +154,10 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
         </div>
 
         {selectedZone ? (
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 space-y-1">
-            <p className="font-bold text-white">
-              {selectedZone.name} • Downstream Guard Desk: {selectedZone.downstream_desk_id}
+          <div className="p-3.5 rounded-xl bg-[#09090B] border border-white/10 text-xs text-zinc-300 space-y-1">
+            <p className="font-semibold text-white">
+              {formatZoneName(selectedZone.id)} · Downstream Guard Desk:{" "}
+              {formatZoneName(selectedZone.downstream_desk_id)}
             </p>
             <p>
               {zoneItems.length} item(s):{" "}

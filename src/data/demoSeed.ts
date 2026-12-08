@@ -15,31 +15,31 @@ function svgDataUrl(svg: string): string {
 }
 
 const EARBUDS_BLACK_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><rect x="95" y="55" width="130" height="105" rx="26" fill="#1e293b" stroke="#475569" stroke-width="4"/><line x1="95" y1="92" x2="225" y2="92" stroke="#64748b" stroke-width="3"/><circle cx="160" cy="112" r="5" fill="#22c55e"/><path d="M225 110 C252 108, 255 142, 232 146" fill="none" stroke="#84cc16" stroke-width="5" stroke-linecap="round"/><text x="160" y="192" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="13">Matte Black Audio Case</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="95" y="46" width="130" height="106" rx="26" fill="#27272a" stroke="#52525b" stroke-width="3"/><line x1="95" y1="84" x2="225" y2="84" stroke="#71717a" stroke-width="2.5"/><circle cx="160" cy="105" r="5" fill="#22c55e"/><rect x="205" y="102" width="54" height="44" rx="7" fill="#1e1b4b" fill-opacity="0.94" stroke="#818cf8" stroke-width="1.5" stroke-dasharray="3 2"/><text x="232" y="128" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="8" font-weight="700">MASKED</text><text x="160" y="188" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="12" font-weight="600">Matte Black Audio Case</text></svg>`,
 );
 
 const EARBUDS_WHITE_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><rect x="102" y="52" width="116" height="110" rx="28" fill="#f8fafc" stroke="#94a3b8" stroke-width="3"/><line x1="102" y1="90" x2="218" y2="90" stroke="#cbd5e1" stroke-width="2"/><circle cx="160" cy="112" r="4" fill="#eab308"/><text x="160" y="192" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="13">White Wireless Earbuds Case</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="102" y="46" width="116" height="108" rx="28" fill="#f4f4f5" stroke="#a1a1aa" stroke-width="3"/><line x1="102" y1="84" x2="218" y2="84" stroke="#d4d4d8" stroke-width="2"/><rect x="140" y="95" width="46" height="28" rx="6" fill="#1e1b4b" fill-opacity="0.92" stroke="#818cf8" stroke-width="1.5" stroke-dasharray="3 2"/><text x="163" y="112" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="7" font-weight="700">CLUE</text><text x="160" y="188" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="12" font-weight="600">White Wireless Earbuds Case</text></svg>`,
 );
 
 const ID_CARD_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><rect x="45" y="35" width="230" height="145" rx="12" fill="#f8fafc" stroke="#334155" stroke-width="3"/><rect x="45" y="35" width="230" height="32" rx="10" fill="#1d4ed8"/><text x="160" y="56" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="12" font-weight="bold">CAMPUS SMART ID</text><rect x="64" y="82" width="52" height="64" rx="6" fill="#cbd5e1"/><circle cx="90" cy="104" r="13" fill="#64748b"/><path d="M70 138 C74 123, 106 123, 110 138" fill="#64748b"/><rect x="130" y="88" width="120" height="14" rx="3" fill="#94a3b8"/><rect x="130" y="112" width="95" height="12" rx="3" fill="#cbd5e1"/><rect x="130" y="134" width="110" height="12" rx="3" fill="#cbd5e1"/></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="45" y="34" width="230" height="146" rx="12" fill="#f8fafc" stroke="#3f3f46" stroke-width="2.5"/><rect x="45" y="34" width="230" height="32" rx="10" fill="#4338ca"/><text x="160" y="54" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">CAMPUS SMART ID</text><rect x="60" y="78" width="54" height="66" rx="6" fill="#09090b" fill-opacity="0.94" stroke="#38bdf8" stroke-width="1.5"/><text x="87" y="114" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="8" font-weight="700">PII MASK</text><rect x="126" y="82" width="134" height="58" rx="6" fill="#09090b" fill-opacity="0.94" stroke="#38bdf8" stroke-width="1.5"/><text x="193" y="114" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="9" font-weight="700">REDACTED ID</text><rect x="126" y="148" width="84" height="10" rx="3" fill="#cbd5e1"/></svg>`,
 );
 
 const WALLET_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#1c1917"/><rect x="65" y="50" width="190" height="120" rx="14" fill="#78350f" stroke="#b45309" stroke-width="3"/><rect x="180" y="92" width="80" height="36" rx="8" fill="#92400e" stroke="#d97706" stroke-width="2"/><circle cx="198" cy="110" r="5" fill="#fde68a"/><text x="160" y="195" text-anchor="middle" fill="#e7e5e4" font-family="sans-serif" font-size="13">Stitched Brown Leather Wallet</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="65" y="46" width="190" height="118" rx="14" fill="#78350f" stroke="#b45309" stroke-width="3"/><line x1="75" y1="56" x2="245" y2="56" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="176" y="88" width="82" height="36" rx="8" fill="#1e1b4b" fill-opacity="0.92" stroke="#818cf8" stroke-width="1.5"/><text x="217" y="109" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="8" font-weight="700">MASKED</text><text x="160" y="192" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="12" font-weight="600">Brown Leather Bi-Fold Wallet</text></svg>`,
 );
 
 const CALC_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><rect x="105" y="25" width="110" height="168" rx="10" fill="#1e293b" stroke="#475569" stroke-width="3"/><rect x="120" y="42" width="80" height="36" rx="4" fill="#a7f3d0"/><rect x="120" y="92" width="80" height="84" rx="4" fill="#334155"/><text x="160" y="210" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="12">Casio Scientific Calculator</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="105" y="24" width="110" height="162" rx="10" fill="#27272a" stroke="#52525b" stroke-width="2.5"/><rect x="120" y="40" width="80" height="34" rx="4" fill="#a7f3d0"/><rect x="120" y="86" width="80" height="58" rx="4" fill="#3f3f46"/><rect x="120" y="150" width="80" height="24" rx="5" fill="#1e1b4b" fill-opacity="0.94" stroke="#818cf8" stroke-width="1.5"/><text x="160" y="165" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="7" font-weight="700">CLUE MASKED</text><text x="160" y="206" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="11" font-weight="600">Casio Scientific Calculator</text></svg>`,
 );
 
 const BOTTLE_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><rect x="135" y="28" width="50" height="18" rx="5" fill="#1e293b"/><rect x="125" y="46" width="70" height="135" rx="14" fill="#0284c7" stroke="#38bdf8" stroke-width="3"/><text x="160" y="204" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="12">Blue Insulated Flask</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><rect x="135" y="24" width="50" height="18" rx="5" fill="#27272a"/><rect x="125" y="42" width="70" height="134" rx="14" fill="#0284c7" stroke="#38bdf8" stroke-width="2.5"/><rect x="132" y="132" width="56" height="32" rx="6" fill="#1e1b4b" fill-opacity="0.94" stroke="#818cf8" stroke-width="1.5"/><text x="160" y="151" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="7" font-weight="700">STICKER</text><text x="160" y="202" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="12" font-weight="600">Blue Insulated Flask</text></svg>`,
 );
 
 const KEYS_SVG = svgDataUrl(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#0f172a"/><circle cx="120" cy="105" r="28" fill="none" stroke="#f59e0b" stroke-width="6"/><rect x="145" y="99" width="78" height="12" rx="4" fill="#cbd5e1"/><rect x="195" y="111" width="10" height="14" fill="#cbd5e1"/><rect x="210" y="111" width="10" height="18" fill="#cbd5e1"/><text x="160" y="195" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="12">Hostel Keychain Set</text></svg>`,
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 320 220"><rect width="320" height="220" fill="#09090b"/><circle cx="120" cy="105" r="28" fill="none" stroke="#f59e0b" stroke-width="5"/><rect x="145" y="99" width="78" height="12" rx="4" fill="#d4d4d8"/><rect x="195" y="111" width="10" height="14" fill="#d4d4d8"/><rect x="210" y="111" width="10" height="18" fill="#d4d4d8"/><rect x="88" y="124" width="54" height="24" rx="6" fill="#1e1b4b" fill-opacity="0.94" stroke="#818cf8" stroke-width="1.5"/><text x="115" y="139" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="7" font-weight="700">TAG MASK</text><text x="160" y="195" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="12" font-weight="600">Hostel Keychain Set</text></svg>`,
 );
 
 /**
@@ -142,7 +142,10 @@ export function buildDemoSeed(): SeedPayload {
             "Matte black wireless charging case turned in at the Academic Guard Desk after morning lectures.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Personal electronics without exposed financial credentials.",
@@ -185,7 +188,10 @@ export function buildDemoSeed(): SeedPayload {
             "Misplaced matte black wireless earbuds charging case near the front row of Lecture Hall 1.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "High-value audio accessory misplaced during class transition.",
@@ -268,7 +274,10 @@ export function buildDemoSeed(): SeedPayload {
             "Brown leather bi-fold wallet dropped near the Mess & Canteen beverage counter during breakfast.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "CRITICAL",
           reason: "Wallet likely contains payment cards and personal identification.",
@@ -306,7 +315,10 @@ export function buildDemoSeed(): SeedPayload {
             "Glossy white wireless earbuds charging case found on the 3rd floor reading table at Central Library.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Personal audio device awaiting blind micro-defect verification.",
@@ -340,7 +352,10 @@ export function buildDemoSeed(): SeedPayload {
             "White compact wireless earbuds charging case picked up near row C in Lecture Hall 2.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Personal audio device awaiting blind micro-defect verification.",
@@ -374,7 +389,10 @@ export function buildDemoSeed(): SeedPayload {
             "White wireless noise-canceling earbuds case handed in at Academic Guard Desk.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Personal audio device awaiting blind micro-defect verification.",
@@ -451,7 +469,10 @@ export function buildDemoSeed(): SeedPayload {
             "Black scientific calculator found under desk 14 in Lecture Hall 2 over 8 days ago.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Unclaimed academic electronics eligible for 7-day hostel digest escalation.",
@@ -485,7 +506,10 @@ export function buildDemoSeed(): SeedPayload {
             "Blue stainless insulated water bottle left near Mess & Canteen counter.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Everyday personal accessory.",
@@ -519,7 +543,10 @@ export function buildDemoSeed(): SeedPayload {
             "Keyring with two silver door keys found on Hostel Block A ground floor staircase.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "CRITICAL",
           reason: "Dormitory room keys carry immediate housing access risk.",
@@ -552,7 +579,10 @@ export function buildDemoSeed(): SeedPayload {
           clean_description: "Left 65W USB-C power brick plugged near SAC co-working table.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Academic laptop power accessory.",
@@ -586,7 +616,10 @@ export function buildDemoSeed(): SeedPayload {
             "Hardcover algorithms textbook left near Central Library reference shelves.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Course textbook.",
@@ -619,7 +652,10 @@ export function buildDemoSeed(): SeedPayload {
           clean_description: "Grey fabric glasses case misplaced after morning seminar in LH-1.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "STANDARD",
           reason: "Daily vision eyewear.",
@@ -652,7 +688,10 @@ export function buildDemoSeed(): SeedPayload {
           clean_description: "Navy blue backpack turned in at Main Gate Security shuttle bay.",
         },
         pii_bounding_boxes: [],
-        pii_redacted_count: 0,
+        secret_detail_bounding_boxes: [
+          { label: "Masked Verification Clue", ymin: 460, xmin: 640, ymax: 660, xmax: 810 },
+        ],
+        pii_redacted_count: 1,
         urgency: {
           level: "CRITICAL",
           reason: "Backpack may contain laptop, notebooks, or personal documents.",

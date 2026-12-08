@@ -12,6 +12,8 @@ export interface ClampedPixelBox {
 export interface RedactImageResult {
   redactedBuffer: Buffer;
   redactedCount: number;
+  piiCount: number;
+  secretCount: number;
 }
 
 /**
@@ -46,7 +48,7 @@ export function clampBoundingBox(
 }
 
 /**
- * Sanitizes and orders normalized `0..1000` PII bounding boxes so overlays never invert or overflow.
+ * Sanitizes and orders normalized `0..1000` bounding boxes so overlays never invert or overflow.
  */
 export function sanitizeBoundingBoxes(boxes: PiiBoundingBox[]): PiiBoundingBox[] {
   return boxes
@@ -56,7 +58,7 @@ export function sanitizeBoundingBoxes(boxes: PiiBoundingBox[]): PiiBoundingBox[]
       const xmin = Math.max(0, Math.min(1000, Math.min(box.xmin, box.xmax)));
       const xmax = Math.max(0, Math.min(1000, Math.max(box.xmin, box.xmax)));
       return {
-        label: box.label.trim().slice(0, 60) || "PII",
+        label: box.label.trim().slice(0, 60) || "Masked Detail",
         ymin,
         xmin,
         ymax,
@@ -67,18 +69,25 @@ export function sanitizeBoundingBoxes(boxes: PiiBoundingBox[]): PiiBoundingBox[]
 }
 
 /**
- * Redacts all detected PII bounding boxes on an uploaded image using `sharp` by compositing
- * opaque dark-slate frosted bars over every sensitive region, returning WebP output.
+ * Selectively masks ONLY `piiBoxes` (sensitive identity/financial regions) and `secretDetailBoxes`
+ * (distinctive verification clues like stickers, scratches, or tags) using `sharp`,
+ * leaving the rest of the product completely sharp and recognizable in WebP output.
  */
 export async function redactImagePii(
   imageBuffer: Buffer,
-  boxes: PiiBoundingBox[],
+  piiBoxes: PiiBoundingBox[],
+  secretDetailBoxes: PiiBoundingBox[] = [],
 ): Promise<RedactImageResult> {
-  const sanitized = sanitizeBoundingBoxes(boxes);
-  if (sanitized.length === 0) {
+  const sanitizedPii = sanitizeBoundingBoxes(piiBoxes);
+  const sanitizedSecrets = sanitizeBoundingBoxes(secretDetailBoxes);
+  const totalBoxes = sanitizedPii.length + sanitizedSecrets.length;
+
+  if (totalBoxes === 0) {
     return {
       redactedBuffer: imageBuffer,
       redactedCount: 0,
+      piiCount: 0,
+      secretCount: 0,
     };
   }
 
@@ -86,30 +95,44 @@ export async function redactImagePii(
   const width = metadata.width ?? 800;
   const height = metadata.height ?? 600;
 
-  const overlays = await Promise.all(
-    sanitized.map(async (box) => {
-      const rect = clampBoundingBox(box, width, height);
-      const safeLabel = box.label.replace(/[<>&"']/g, "");
-      const svgBar = `<svg width="${rect.width}" height="${rect.height}" xmlns="http://www.w3.org/2000/svg">
-        <rect width="${rect.width}" height="${rect.height}" rx="6" fill="#0f172a" fill-opacity="0.95" stroke="#38bdf8" stroke-width="2"/>
-        <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e2e8f0" font-family="sans-serif" font-size="${Math.max(11, Math.min(16, Math.floor(rect.height * 0.35)))}" font-weight="700">REDACTED: ${safeLabel}</text>
-      </svg>`;
-      return {
-        input: Buffer.from(svgBar),
-        left: rect.left,
-        top: rect.top,
-      };
-    }),
-  );
+  const buildOverlay = async (
+    box: PiiBoundingBox,
+    kind: "PII" | "CLUE",
+  ): Promise<{ input: Buffer; left: number; top: number }> => {
+    const rect = clampBoundingBox(box, width, height);
+    const safeLabel =
+      kind === "PII" ? `REDACTED: ${box.label.replace(/[<>&"']/g, "")}` : "MASKED CLUE";
+    const strokeColor = kind === "PII" ? "#38bdf8" : "#818cf8";
+    const fillColor = kind === "PII" ? "#09090b" : "#1e1b4b";
+    const fontSize = Math.max(10, Math.min(14, Math.floor(rect.height * 0.32)));
+
+    const svgBar = `<svg width="${rect.width}" height="${rect.height}" xmlns="http://www.w3.org/2000/svg">
+      <rect width="${rect.width}" height="${rect.height}" rx="6" fill="${fillColor}" fill-opacity="0.94" stroke="${strokeColor}" stroke-width="2"/>
+      <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${safeLabel}</text>
+    </svg>`;
+
+    return {
+      input: Buffer.from(svgBar),
+      left: rect.left,
+      top: rect.top,
+    };
+  };
+
+  const overlays = await Promise.all([
+    ...sanitizedPii.map((b) => buildOverlay(b, "PII")),
+    ...sanitizedSecrets.map((b) => buildOverlay(b, "CLUE")),
+  ]);
 
   const redactedBuffer = await sharp(imageBuffer)
     .composite(overlays)
-    .webp({ quality: 82 })
+    .webp({ quality: 84 })
     .toBuffer();
 
   return {
     redactedBuffer,
     redactedCount: overlays.length,
+    piiCount: sanitizedPii.length,
+    secretCount: sanitizedSecrets.length,
   };
 }
 
@@ -118,6 +141,13 @@ export async function redactImagePii(
  * guaranteeing hidden micro-defects, OCR identity strings, and vector embeddings are never exposed.
  */
 export function stripPrivateEvidence(item: PublicItem): PublicItem {
+  const safeSecretBoxes = sanitizeBoundingBoxes(item.secret_detail_bounding_boxes ?? []).map(
+    (box) => ({
+      ...box,
+      label: "Masked Verification Clue",
+    }),
+  );
+
   return {
     id: item.id,
     report_type: item.report_type,
@@ -128,6 +158,7 @@ export function stripPrivateEvidence(item: PublicItem): PublicItem {
     reporter_uid: item.reporter_uid,
     public_summary: { ...item.public_summary },
     pii_bounding_boxes: sanitizeBoundingBoxes(item.pii_bounding_boxes),
+    secret_detail_bounding_boxes: safeSecretBoxes,
     pii_redacted_count: item.pii_redacted_count,
     urgency: {
       level: item.urgency.level,

@@ -5,6 +5,43 @@ import { getServerConfig } from "@/services/env";
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
 
+interface EmbeddingCacheEntry {
+  values: number[];
+  expiresAt: number;
+}
+
+const EMBEDDING_CACHE_MAX = 100;
+const EMBEDDING_CACHE_TTL_MS = 10 * 60 * 1000;
+const queryEmbeddingCache = new Map<string, EmbeddingCacheEntry>();
+
+function getCachedEmbedding(key: string): number[] | null {
+  const entry = queryEmbeddingCache.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() > entry.expiresAt) {
+    queryEmbeddingCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  queryEmbeddingCache.delete(key);
+  queryEmbeddingCache.set(key, entry);
+  return entry.values;
+}
+
+function setCachedEmbedding(key: string, values: number[]): void {
+  if (queryEmbeddingCache.size >= EMBEDDING_CACHE_MAX) {
+    const oldestKey = queryEmbeddingCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      queryEmbeddingCache.delete(oldestKey);
+    }
+  }
+  queryEmbeddingCache.set(key, {
+    values,
+    expiresAt: Date.now() + EMBEDDING_CACHE_TTL_MS,
+  });
+}
+
 /**
  * Returns a singleton `@google/genai` client when `GEMINI_API_KEY` is configured, or `null` otherwise.
  */
@@ -34,7 +71,7 @@ export interface StructuredInteractionParams<T> {
           }
       >;
   responseJsonSchema: Record<string, unknown>;
-  zodSchema: z.ZodType<T>;
+  zodSchema: z.ZodType<T, z.ZodTypeDef, unknown>;
   model?: string;
 }
 
@@ -91,6 +128,15 @@ export interface MultimodalEmbeddingParams {
 export async function generateMultimodalEmbedding(
   params: MultimodalEmbeddingParams,
 ): Promise<number[]> {
+  const isTextOnlyQuery = !params.imageBase64;
+  const cacheKey = isTextOnlyQuery ? `q:${params.text.trim().toLowerCase()}` : null;
+  if (cacheKey) {
+    const cached = getCachedEmbedding(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const client = getGeminiClient();
   if (!client) {
     throw new Error("GEMINI_API_KEY is not configured.");
@@ -123,6 +169,9 @@ export async function generateMultimodalEmbedding(
     const values = response.embeddings?.[0]?.values;
     if (!values || values.length === 0) {
       throw new Error("Empty embedding returned from Gemini Embedding API.");
+    }
+    if (cacheKey) {
+      setCachedEmbedding(cacheKey, values);
     }
     return values;
   } catch (err) {

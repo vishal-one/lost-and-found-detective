@@ -19,7 +19,14 @@ export async function GET(): Promise<NextResponse> {
   try {
     const store = getStore();
     const sessions = await store.listVerificationSessions();
-    const escalations = sessions.filter((s) => s.status === "ESCALATED_ADMIN");
+    const escalations = sessions
+      .filter((s) => s.status === "ESCALATED_ADMIN")
+      .sort((a, b) => {
+        const aUser = a.escalation_source === "USER_REQUESTED" ? 1 : 0;
+        const bUser = b.escalation_source === "USER_REQUESTED" ? 1 : 0;
+        if (aUser !== bUser) return bUser - aUser;
+        return Date.parse(b.updated_at) - Date.parse(a.updated_at);
+      });
     const flaggedAccounts = Array.from(
       new Set(sessions.filter((s) => s.account_flagged).map((s) => s.claimant_uid)),
     );
@@ -101,6 +108,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     if (action === "APPROVE") {
       session.status = "VERIFIED";
       session.confidence_score = Math.max(0.85, session.confidence_score);
+      session.admin_note = admin_note ?? null;
       session.updated_at = now;
       session.messages.push({
         id: `msg-${crypto.randomUUID().slice(0, 8)}`,
@@ -126,6 +134,7 @@ export async function PATCH(request: Request): Promise<NextResponse> {
 
     // REJECT
     session.status = "REJECTED";
+    session.admin_note = admin_note ?? null;
     session.updated_at = now;
     session.messages.push({
       id: `msg-${crypto.randomUUID().slice(0, 8)}`,

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { BrainCircuit, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
+import { BrainCircuit, Menu, UserCheck, X } from "lucide-react";
 import { LiveAgentTrace } from "@/components/LiveAgentTrace";
 import {
   DEMO_USER_PROFILE,
@@ -18,7 +18,6 @@ import type { AgentTraceEvent } from "@/schemas/detective";
 interface HealthPayload {
   mode: "firebase" | "demo";
   services: { gemini: boolean; firebase: boolean };
-  gemini_model?: string;
 }
 
 interface AppShellProps {
@@ -27,15 +26,38 @@ interface AppShellProps {
 }
 
 const NAV_LINKS = [
-  { href: "/", label: "Intake Hub" },
-  { href: "/explore", label: "Explore & Map" },
-  { href: "/quick-log", label: "Guard QR Desk" },
-  { href: "/admin", label: "Security Admin" },
+  { href: "/", label: "Report" },
+  { href: "/matches", label: "Matches" },
+  { href: "/explore", label: "Explore" },
+  { href: "/quick-log", label: "Guard Desk" },
+  { href: "/admin", label: "Admin" },
 ] as const;
 
+function TraceBackMark() {
+  return (
+    <svg
+      width="28"
+      height="28"
+      viewBox="0 0 28 28"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect width="28" height="28" rx="8" fill="#4F46E5" />
+      <path
+        d="M8 9.5H20M14 9.5V19.5M10.5 16L14 19.5L17.5 16"
+        stroke="#FFFFFF"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /**
- * Shared WCAG 2.1 AA application shell providing `<header>`, `<nav aria-label="Primary">`,
- * Live Agent Brain drawer toggle, `<main id="main-content">`, and `<footer>`.
+ * Single-row sticky Linear/Vercel-grade shell (`h-16`) for TraceBack.
+ * Fetches `/api/traces` lazily only when the Agent Brain Drawer is opened (zero background polling).
  */
 export function AppShell({ children, externalTraces }: AppShellProps) {
   const pathname = usePathname();
@@ -43,54 +65,82 @@ export function AppShell({ children, externalTraces }: AppShellProps) {
   const [firebaseWebEnabled, setFirebaseWebEnabled] = useState<boolean>(false);
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [traces, setTraces] = useState<AgentTraceEvent[]>([]);
+  const [loadingTraces, setLoadingTraces] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
-  const loadHeaderMeta = useCallback(async () => {
+  const loadHealthOnce = useCallback(async () => {
     try {
-      const [hRes, tRes] = await Promise.all([fetch("/api/health"), fetch("/api/traces")]);
+      const hRes = await fetch("/api/health");
       if (hRes.ok) {
         setHealth((await hRes.json()) as HealthPayload);
       }
+    } catch {
+      // Safe fallback in offline test runs
+    }
+  }, []);
+
+  const fetchTracesOnDemand = useCallback(async () => {
+    setLoadingTraces(true);
+    try {
+      const tRes = await fetch("/api/traces");
       if (tRes.ok) {
         const tData = await tRes.json();
         setTraces((tData.traces ?? []) as AgentTraceEvent[]);
       }
     } catch {
-      // Keep UI responsive in offline test renders
+      // Ignore transient network errors
+    } finally {
+      setLoadingTraces(false);
     }
   }, []);
 
   useEffect(() => {
     setFirebaseWebEnabled(isFirebaseWebConfigured());
     const unsub = subscribeToUserSession(setUser);
-    void loadHeaderMeta();
-    return () => unsub();
-  }, [loadHeaderMeta]);
+    void loadHealthOnce();
+
+    const handleOpenBrain = () => {
+      setDrawerOpen(true);
+      void fetchTracesOnDemand();
+    };
+    window.addEventListener("traceback:open-agent-brain", handleOpenBrain);
+
+    return () => {
+      unsub();
+      window.removeEventListener("traceback:open-agent-brain", handleOpenBrain);
+    };
+  }, [fetchTracesOnDemand, loadHealthOnce]);
 
   const mergedTraces =
     externalTraces && externalTraces.length > 0
       ? [...externalTraces, ...traces.filter((t) => !externalTraces.some((e) => e.id === t.id))]
       : traces;
 
-  return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-amber-400 text-slate-950" aria-hidden="true">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                PromptWars × NIAT_KKH • PS 01
-              </p>
-              <h1 className="text-lg sm:text-xl font-extrabold text-white">
-                The Lost &amp; Found Detective
-              </h1>
-            </div>
-          </div>
+  const statusTooltip = health
+    ? `${health.services.gemini ? "Gemini Live" : "Demo AI"} · ${
+        health.mode === "firebase" ? "Firebase Firestore" : "Instant Demo Store"
+      }`
+    : "Intelligent Campus Recovery · Ready";
 
-          <nav aria-label="Primary" className="flex flex-wrap items-center gap-2">
+  return (
+    <div className="min-h-screen flex flex-col bg-[#09090B] text-zinc-100">
+      <header className="sticky top-0 z-40 h-16 bg-[#09090B]/90 backdrop-blur-md border-b border-white/10">
+        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Left: Brand Mark */}
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 shrink-0 focus-visible:ring-2 focus-visible:ring-indigo-400 rounded-lg"
+          >
+            <TraceBackMark />
+            <span className="text-base font-bold tracking-tight text-white">TraceBack</span>
+          </Link>
+
+          {/* Center: Single-row segmented pill navigation (lg+ avoids 768px overflow) */}
+          <nav
+            aria-label="Primary"
+            className="hidden lg:flex items-center gap-1 p-1 rounded-full bg-[#111114] border border-white/10"
+          >
             {NAV_LINKS.map((link) => {
               const active = link.href === "/" ? pathname === "/" : pathname?.startsWith(link.href);
               return (
@@ -98,87 +148,152 @@ export function AppShell({ children, externalTraces }: AppShellProps) {
                   key={link.href}
                   href={link.href}
                   aria-current={active ? "page" : undefined}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                  className={`px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     active
-                      ? "bg-amber-400 text-slate-950 border-amber-300"
-                      : "bg-slate-800 text-slate-100 border-slate-700 hover:bg-slate-700"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-zinc-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
                   {link.label}
                 </Link>
               );
             })}
+          </nav>
+
+          {/* Right: Compact Agent Brain + Live Status Dot + Profile + Mobile Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <span
+              title={statusTooltip}
+              aria-label={statusTooltip}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#111114] border border-white/10 text-xs font-medium text-zinc-300"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  health?.services.gemini ? "bg-emerald-400" : "bg-indigo-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span className="sr-only">{statusTooltip}</span>
+              <span>{health?.services.gemini ? "Live" : "Demo"}</span>
+            </span>
 
             <button
               type="button"
               aria-expanded={drawerOpen}
               aria-controls="agent-brain-drawer"
               onClick={() => {
-                setDrawerOpen((prev) => !prev);
-                void loadHeaderMeta();
+                const next = !drawerOpen;
+                setDrawerOpen(next);
+                if (next) {
+                  void fetchTracesOnDemand();
+                }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-bold border border-emerald-500 focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#111114] hover:bg-white/10 text-zinc-100 text-xs font-semibold border border-white/10 whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
-              <BrainCircuit className="w-4 h-4" aria-hidden="true" />
-              <span>Agent Brain ({mergedTraces.length})</span>
+              <span className="relative flex h-2 w-2" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+              </span>
+              <BrainCircuit
+                className="w-3.5 h-3.5 text-indigo-400 hidden sm:block"
+                aria-hidden="true"
+              />
+              <span>Agent Brain</span>
+              {mergedTraces.length > 0 ? (
+                <span className="hidden sm:inline font-mono text-[11px] px-1.5 rounded bg-white/10 text-zinc-200 tabular-nums">
+                  {mergedTraces.length}
+                </span>
+              ) : null}
             </button>
-          </nav>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800 text-slate-100 border border-slate-700 font-semibold">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-              {health?.services.gemini ? "Gemini Live" : "Demo AI Fallback"}
-            </span>
-            <span className="px-2.5 py-1 rounded-full bg-slate-800 text-slate-100 border border-slate-700 font-semibold">
-              {health?.mode === "firebase" ? "Firebase Live" : "Instant Demo Store"}
-            </span>
 
             {firebaseWebEnabled ? (
               user.mode === "firebase" ? (
                 <button
                   type="button"
                   onClick={() => void signOutCampusSession()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 font-semibold focus-visible:ring-2 focus-visible:ring-amber-400"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
-                  <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                   <span>Sign out</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => void signInWithCampusGoogle().then(setUser)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold focus-visible:ring-2 focus-visible:ring-amber-400"
+                  className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
                 >
-                  Google Sign-In
+                  Sign In
                 </button>
               )
             ) : (
-              <span className="px-2.5 py-1 rounded-full bg-emerald-900 text-emerald-100 border border-emerald-700 font-semibold">
+              <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs font-medium text-zinc-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 {user.displayName}
               </span>
             )}
+
+            <button
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              onClick={() => setMobileMenuOpen((p) => !p)}
+              className="lg:hidden p-2 rounded-lg bg-[#111114] border border-white/10 text-zinc-200 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-indigo-400"
+            >
+              {mobileMenuOpen ? (
+                <X className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Menu className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
+
+        {/* Mobile / Tablet Drawer Navigation */}
+        {mobileMenuOpen ? (
+          <nav
+            aria-label="Mobile navigation"
+            className="lg:hidden bg-[#111114] border-b border-white/10 px-4 py-3 flex flex-col gap-1.5"
+          >
+            {NAV_LINKS.map((link) => {
+              const active = link.href === "/" ? pathname === "/" : pathname?.startsWith(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={`px-3 py-2 rounded-lg text-sm font-medium ${
+                    active ? "bg-indigo-600 text-white" : "text-zinc-200 hover:bg-white/5"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
+        ) : null}
       </header>
 
-      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {children}
+      <main id="main-content" className="flex-1 obsidian-spotlight">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">{children}</div>
       </main>
 
-      <footer className="bg-slate-900 border-t border-slate-800 text-slate-300 py-5 px-4 sm:px-6 mt-8">
+      <footer className="bg-[#09090B] border-t border-white/10 text-zinc-400 py-6 px-4 sm:px-6 mt-10">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-          <p className="font-semibold text-slate-100">
-            The Lost &amp; Found Detective (PS 01) • Multi-Agent Gemini + Firebase Architecture
+          <p className="font-medium text-zinc-300">TraceBack · Intelligent Campus Recovery</p>
+          <p>
+            Privacy-Shielded Vision Intake · Autonomous Spatial Matching · Blind Ownership
+            Verification
           </p>
-          <p>WCAG 2.1 AA Accessible • &lt;600 KB Client WebP • Spoiler-Free Blind Verification</p>
         </div>
       </footer>
 
       <LiveAgentTrace
         open={drawerOpen}
         traces={mergedTraces}
+        loading={loadingTraces}
         onClose={() => setDrawerOpen(false)}
-        onRefresh={() => void loadHeaderMeta()}
+        onRefresh={() => void fetchTracesOnDemand()}
       />
     </div>
   );

@@ -41,4 +41,38 @@ describe("Unit: PII Bounding-Box Clamping & Sharp Redaction", () => {
     expect(outMeta.width).toBe(120);
     expect(outMeta.height).toBe(80);
   });
+
+  it("selectively masks secret_detail_bounding_boxes without obscuring the surrounding product", async () => {
+    const pngBuffer = await sharp({
+      create: {
+        width: 200,
+        height: 120,
+        channels: 3,
+        background: { r: 220, g: 225, b: 235 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const piiBoxes = [{ label: "Roll No", ymin: 100, xmin: 100, ymax: 350, xmax: 400 }];
+    const secretBoxes = [{ label: "Star Sticker", ymin: 550, xmin: 550, ymax: 850, xmax: 850 }];
+
+    const result = await redactImagePii(pngBuffer, piiBoxes, secretBoxes);
+    expect(result.redactedCount).toBe(2);
+    expect(result.piiCount).toBe(piiBoxes.length);
+    expect(result.secretCount).toBe(secretBoxes.length);
+
+    // Corner pixel outside both boxes should remain bright light slate (product visible),
+    // whereas the center of secretBoxes should be darker from the frosted mask.
+    const { data, info } = await sharp(result.redactedBuffer)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const topLeftIdx = 0; // (x=0, y=0) outside boxes
+    const secretCenterIdx =
+      (Math.floor(info.height * 0.7) * info.width + Math.floor(info.width * 0.7)) * info.channels;
+
+    expect(data[topLeftIdx]).toBeGreaterThan(200);
+    expect(data[secretCenterIdx]).toBeLessThan(120);
+  });
 });

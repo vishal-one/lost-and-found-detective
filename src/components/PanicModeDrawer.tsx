@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangle, Download, Printer, ShieldAlert, X } from "lucide-react";
+import { formatZoneName } from "@/lib/formatters";
 import type { CctvRequestSlip, PublicItem } from "@/schemas/detective";
 
 interface PanicModeDrawerProps {
@@ -22,14 +23,14 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
   function handleDownloadSlip() {
     if (!cctvSlip) return;
     const text = [
-      "=== CAMPUS SECURITY CCTV REQUEST SLIP ===",
+      "=== TRACEBACK CAMPUS CCTV REQUEST SLIP ===",
       `Reference Code: ${cctvSlip.reference_code}`,
-      `Building / Zone: ${cctvSlip.building_zone}`,
+      `Building / Zone: ${formatZoneName(cctvSlip.building_zone)}`,
       `Lost Window Start: ${cctvSlip.lost_window_start}`,
       `Lost Window End: ${cctvSlip.lost_window_end}`,
       `Item Summary: ${cctvSlip.item_summary}`,
       `Generated At: ${cctvSlip.created_at}`,
-      "=========================================",
+      "==========================================",
     ].join("\n");
 
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -46,19 +47,22 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
       role="dialog"
       aria-modal="false"
       aria-labelledby="panic-drawer-heading"
-      className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-lg rounded-xl bg-slate-900 border-2 border-rose-500 shadow-2xl p-5 space-y-4"
+      className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-lg rounded-2xl bg-[#111114] border border-rose-500/50 shadow-2xl p-5 space-y-4 overscroll-contain"
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <div className="p-2 rounded-lg bg-rose-700 text-white" aria-hidden="true">
+        <div className="flex items-center gap-3">
+          <div
+            className="p-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300"
+            aria-hidden="true"
+          >
             <ShieldAlert className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-rose-300">
-              CRITICAL URGENCY • PANIC MODE
+            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
+              Critical Urgency · Fast-Track Recovery
             </p>
             <h2 id="panic-drawer-heading" className="text-base font-bold text-white">
-              Immediate Recovery Protocol: {item.public_summary.title}
+              Immediate Protocol: {item.public_summary.title}
             </h2>
           </div>
         </div>
@@ -66,19 +70,19 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Panic Mode drawer"
-          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 focus-visible:ring-2 focus-visible:ring-amber-400"
+          aria-label="Close emergency drawer"
+          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="rounded-lg bg-rose-950/70 border border-rose-700 p-3.5 space-y-2 text-xs text-rose-100">
-        <p className="font-bold flex items-center gap-1.5 text-rose-200">
-          <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+      <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3.5 space-y-2 text-xs text-rose-100">
+        <p className="font-semibold flex items-center gap-1.5 text-rose-200">
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           Tailored Action Checklist ({item.urgency.reason})
         </p>
-        <ul className="list-disc pl-4 space-y-1">
+        <ul className="list-disc pl-4 space-y-1 text-zinc-200">
           {item.urgency.panic_checklist.map((step, idx) => (
             <li key={idx}>{step}</li>
           ))}
@@ -86,28 +90,29 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
       </div>
 
       {cctvSlip ? (
-        <div className="rounded-lg bg-slate-950 border border-slate-700 p-3.5 space-y-2 text-xs text-slate-100">
-          <p className="font-bold text-amber-300">
-            Pre-Filled Campus CCTV Request Slip ({cctvSlip.reference_code})
+        <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-2.5 text-xs text-zinc-100">
+          <p className="font-semibold text-indigo-300">
+            Pre-Filled CCTV Request Slip (
+            <span className="font-mono">{cctvSlip.reference_code}</span>)
           </p>
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <dt className="text-slate-400">Zone</dt>
-              <dd className="font-semibold">{cctvSlip.building_zone}</dd>
+              <dt className="text-zinc-400">Zone</dt>
+              <dd className="font-medium text-white">{formatZoneName(cctvSlip.building_zone)}</dd>
             </div>
             <div>
-              <dt className="text-slate-400">Item</dt>
-              <dd className="font-semibold">{cctvSlip.item_summary}</dd>
+              <dt className="text-zinc-400">Item</dt>
+              <dd className="font-medium text-white">{cctvSlip.item_summary}</dd>
             </div>
             <div>
-              <dt className="text-slate-400">Window Start</dt>
-              <dd className="font-mono text-[11px]">
+              <dt className="text-zinc-400">Window Start</dt>
+              <dd className="font-mono text-[11px] text-zinc-200">
                 {new Date(cctvSlip.lost_window_start).toLocaleString()}
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400">Window End</dt>
-              <dd className="font-mono text-[11px]">
+              <dt className="text-zinc-400">Window End</dt>
+              <dd className="font-mono text-[11px] text-zinc-200">
                 {new Date(cctvSlip.lost_window_end).toLocaleString()}
               </dd>
             </div>
@@ -117,7 +122,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
             <button
               type="button"
               onClick={handleDownloadSlip}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Download CCTV Slip</span>
@@ -125,7 +130,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 font-semibold focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-100 border border-white/10 font-medium transition focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Print Slip</span>

@@ -60,9 +60,29 @@ interface MemoryState {
   agentTraces: AgentTraceEvent[];
 }
 
+const PUBLIC_CACHE_TTL_MS = 5000;
+
+interface PublicListCache {
+  items: PublicItem[];
+  expiresAt: number;
+}
+
 const globalForStore = globalThis as unknown as {
   __lfdMemoryState?: MemoryState;
+  __lfdPublicCache?: Map<string, PublicListCache>;
+  __lfdFirestoreSeedPromise?: Promise<void>;
 };
+
+function getPublicListCache(): Map<string, PublicListCache> {
+  if (!globalForStore.__lfdPublicCache) {
+    globalForStore.__lfdPublicCache = new Map();
+  }
+  return globalForStore.__lfdPublicCache;
+}
+
+function invalidatePublicListCache(): void {
+  getPublicListCache().clear();
+}
 
 function createSeededMemoryState(): MemoryState {
   const seed = buildDemoSeed();
@@ -92,16 +112,29 @@ function getMemoryState(): MemoryState {
  */
 export function resetMemoryStore(): void {
   globalForStore.__lfdMemoryState = createSeededMemoryState();
+  invalidatePublicListCache();
 }
 
 class MemoryDetectiveStore implements DetectiveStore {
   readonly mode = "demo-memory" as const;
 
   async listPublicItems(includeRecovered = false): Promise<PublicItem[]> {
+    const cacheKey = `mem:${includeRecovered ? "all" : "active"}`;
+    const cached = getPublicListCache().get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.items;
+    }
+
     const items = Array.from(getMemoryState().publicItems.values())
       .filter((item) => includeRecovered || item.status !== "RECOVERED")
-      .map(stripPrivateEvidence);
-    return items.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      .map(stripPrivateEvidence)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    getPublicListCache().set(cacheKey, {
+      items,
+      expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+    });
+    return items;
   }
 
   async getPublicItem(id: string): Promise<PublicItem | null> {
@@ -117,6 +150,7 @@ class MemoryDetectiveStore implements DetectiveStore {
     const state = getMemoryState();
     state.publicItems.set(publicItem.id, stripPrivateEvidence(publicItem));
     state.privateEvidence.set(publicItem.id, privateEvidence);
+    invalidatePublicListCache();
   }
 
   async updateItemStatus(itemId: string, status: ItemStatus): Promise<void> {
@@ -124,6 +158,7 @@ class MemoryDetectiveStore implements DetectiveStore {
     const existing = state.publicItems.get(itemId);
     if (existing) {
       state.publicItems.set(itemId, { ...existing, status });
+      invalidatePublicListCache();
     }
   }
 
@@ -292,6 +327,30 @@ class FirestoreDetectiveStore implements DetectiveStore {
     this.storage = services.storage;
   }
 
+  private async ensureSeeded(): Promise<void> {
+    if (!globalForStore.__lfdFirestoreSeedPromise) {
+      globalForStore.__lfdFirestoreSeedPromise = (async () => {
+        const snap = await this.db.collection("items").limit(1).get();
+        if (!snap.empty) {
+          return;
+        }
+        const seed = buildDemoSeed();
+        const batch = this.db.batch();
+        for (const item of seed.publicItems) {
+          batch.set(this.db.collection("items").doc(item.id), stripPrivateEvidence(item));
+        }
+        for (const ev of seed.privateEvidence) {
+          batch.set(this.db.collection("items_private").doc(ev.item_id), ev);
+        }
+        for (const member of seed.campusDirectory) {
+          batch.set(this.db.collection("campus_directory").doc(member.uid), member);
+        }
+        await batch.commit();
+      })();
+    }
+    await globalForStore.__lfdFirestoreSeedPromise;
+  }
+
   private async maybeUploadImage(path: string, dataUrl: string | null): Promise<string | null> {
     if (!dataUrl || !this.storage || !dataUrl.startsWith("data:image/")) {
       return dataUrl;
@@ -312,10 +371,23 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async listPublicItems(includeRecovered = false): Promise<PublicItem[]> {
+    const cacheKey = `fs:${includeRecovered ? "all" : "active"}`;
+    const cached = getPublicListCache().get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.items;
+    }
+
+    await this.ensureSeeded();
     const snap = await this.db.collection("items").orderBy("created_at", "desc").limit(100).get();
-    return snap.docs
+    const items = snap.docs
       .map((d) => stripPrivateEvidence(d.data() as PublicItem))
       .filter((item) => includeRecovered || item.status !== "RECOVERED");
+
+    getPublicListCache().set(cacheKey, {
+      items,
+      expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+    });
+    return items;
   }
 
   async getPublicItem(id: string): Promise<PublicItem | null> {
@@ -338,10 +410,12 @@ class FirestoreDetectiveStore implements DetectiveStore {
       .collection("items_private")
       .doc(publicItem.id)
       .set({ ...privateEvidence, raw_image_data_url: storedRaw });
+    invalidatePublicListCache();
   }
 
   async updateItemStatus(itemId: string, status: ItemStatus): Promise<void> {
     await this.db.collection("items").doc(itemId).update({ status });
+    invalidatePublicListCache();
   }
 
   async listMatches(): Promise<MatchCandidate[]> {
