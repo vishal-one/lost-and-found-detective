@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ChangeEvent,
   type DragEvent,
@@ -17,20 +19,20 @@ import {
   Compass,
   Loader2,
   MessageSquareText,
+  Mic,
   ScanSearch,
   ShieldCheck,
   Sparkles,
   UploadCloud,
 } from "lucide-react";
 import campusZonesRaw from "@/data/campusZones.json";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, useActiveUser } from "@/components/AppShell";
 import { EvidenceCardGrid } from "@/components/EvidenceCardGrid";
 import { PanicModeDrawer } from "@/components/PanicModeDrawer";
 import { VoiceInputButton } from "@/components/VoiceInputButton";
 import { WhatsAppImportModal } from "@/components/WhatsAppImportModal";
 import { compressImageToWebP, type CompressedImageResult } from "@/lib/client/imageCompression";
-import { DEMO_USER_PROFILE } from "@/lib/firebase/client";
-import { formatZoneName } from "@/lib/formatters";
+import { formatReportType, formatZoneName } from "@/lib/formatters";
 import type {
   AgentTraceEvent,
   CampusZone,
@@ -56,15 +58,80 @@ function getLocalIsoNowInput(): string {
   return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
 }
 
-/**
- * TraceBack Intake Hub (`/`).
- * Loads public items, matches, and notifications cleanly without polling or blocking AI calls.
- */
-export default function HomePage() {
+const ZONE_COMMAND_ALIASES: Array<[RegExp, string]> = [
+  [/\b(lecture\s*hall\s*1|lh\s*1|lh1)\b/i, "LECTURE_HALL_1"],
+  [/\b(lecture\s*hall\s*2|lh\s*2|lh2|lab\s*2)\b/i, "LECTURE_HALL_2"],
+  [/\b(central\s*library|library|reading\s*room)\b/i, "CENTRAL_LIBRARY"],
+  [/\b(mess\s*&?\s*canteen|mess|canteen|cafeteria|dining)\b/i, "MESS_CANTEEN"],
+  [/\b(hostel\s*block\s*a|hostel|dorm)\b/i, "HOSTEL_BLOCK_A"],
+  [/\b(student\s*activity\s*center|\bsac\b|gym|auditorium)\b/i, "STUDENT_ACTIVITY_CENTER"],
+  [/\b(academic\s*guard\s*desk|academic\s*desk|guard\s*desk)\b/i, "ACADEMIC_GUARD_DESK"],
+  [/\b(main\s*gate\s*security|main\s*gate|security\s*gate|shuttle\s*bay)\b/i, "MAIN_GATE_SECURITY"],
+];
+
+interface ParsedVoiceCommand {
+  kind: "SEARCH" | "REPORT";
+  searchQuery?: string;
+  reportType?: ReportType;
+  zoneId?: string;
+  description?: string;
+}
+
+function parseQuickVoiceCommand(transcript: string): ParsedVoiceCommand {
+  const trimmed = transcript.trim();
+  const lower = trimmed.toLowerCase();
+
+  // Explicit search/explore commands (avoid catching "I found my wallet")
+  const searchMatch =
+    /^(?:please\s+)?(?:search(?:\s+for)?|find\s+matches\s+for|look\s*up|check(?:\s+for)?|show(?:\s+me)?|anyone\s+found|has\s+anyone\s+seen)\s+(.+)$/i.exec(
+      trimmed,
+    );
+  if (searchMatch?.[1] && !/^(?:i|we)\s+found\b/i.test(lower)) {
+    return { kind: "SEARCH", searchQuery: searchMatch[1].trim() };
+  }
+
+  let reportType: ReportType | undefined;
+  if (/\b(i\s+found|found|turned\s+in|picked\s+up|mila)\b/i.test(lower)) {
+    reportType = "FOUND";
+  } else if (/\b(i\s+lost|lost|missing|dropped|misplaced|kho|chhoot)\b/i.test(lower)) {
+    reportType = "LOST";
+  }
+
+  let zoneId: string | undefined;
+  for (const [regex, id] of ZONE_COMMAND_ALIASES) {
+    if (regex.test(trimmed)) {
+      zoneId = id;
+      break;
+    }
+  }
+
+  const cleanedDescription = trimmed
+    .replace(/^(?:report|log|submit)\s+(?:a\s+)?(?:lost|found)\s+(?:item\s+)?/i, "")
+    .trim();
+
+  return {
+    kind: "REPORT",
+    reportType,
+    zoneId,
+    description: cleanedDescription || trimmed,
+  };
+}
+
+function HomeHubContent({
+  onAppendTraces,
+}: {
+  onAppendTraces: (traces: AgentTraceEvent[]) => void;
+}) {
+  const router = useRouter();
+  const { user } = useActiveUser();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [reportType, setReportType] = useState<ReportType>("LOST");
   const [zoneId, setZoneId] = useState<string>(CAMPUS_ZONES[0]?.id ?? "LECTURE_HALL_1");
-  const [eventLocalTime, setEventLocalTime] = useState<string>(getLocalIsoNowInput);
+  const [eventLocalTime, setEventLocalTime] = useState<string>("");
   const [description, setDescription] = useState<string>("");
+  const [voiceCommandText, setVoiceCommandText] = useState<string>("");
+  const [voiceCommandStatus, setVoiceCommandStatus] = useState<string>("");
   const [compressedImage, setCompressedImage] = useState<CompressedImageResult | null>(null);
   const [compressionInfo, setCompressionInfo] = useState<string>("");
   const [dragActive, setDragActive] = useState<boolean>(false);
@@ -75,8 +142,8 @@ export default function HomePage() {
   const [items, setItems] = useState<PublicItem[]>([]);
   const [matches, setMatches] = useState<MatchCandidate[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-  const [liveTraces, setLiveTraces] = useState<AgentTraceEvent[]>([]);
   const [intakeFeedback, setIntakeFeedback] = useState<string>("");
+  const [ocrBanner, setOcrBanner] = useState<NotificationRecord | null>(null);
   const [lastPiiCount, setLastPiiCount] = useState<number | null>(null);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
 
@@ -84,6 +151,11 @@ export default function HomePage() {
   const [panicOpen, setPanicOpen] = useState<boolean>(false);
   const [panicItem, setPanicItem] = useState<PublicItem | null>(null);
   const [panicSlip, setPanicSlip] = useState<CctvRequestSlip | null>(null);
+
+  // Set local timestamp purely on client mount to prevent SSR/client hydration mismatches
+  useEffect(() => {
+    setEventLocalTime(getLocalIsoNowInput());
+  }, []);
 
   const refreshData = useCallback(async () => {
     try {
@@ -127,6 +199,43 @@ export default function HomePage() {
     return () => clearInterval(timer);
   }, [submitting]);
 
+  function applyVoiceCommand(rawText: string) {
+    const cmdText = rawText.trim();
+    if (!cmdText) return;
+    setVoiceCommandText(cmdText);
+    const parsed = parseQuickVoiceCommand(cmdText);
+
+    if (parsed.kind === "SEARCH" && parsed.searchQuery) {
+      setVoiceCommandStatus(`Searching campus index for "${parsed.searchQuery}"...`);
+      router.push(`/explore?q=${encodeURIComponent(parsed.searchQuery)}`);
+      return;
+    }
+
+    const appliedParts: string[] = [];
+    if (parsed.reportType) {
+      setReportType(parsed.reportType);
+      appliedParts.push(`Mode: ${formatReportType(parsed.reportType)}`);
+    }
+    if (parsed.zoneId) {
+      setZoneId(parsed.zoneId);
+      appliedParts.push(`Zone: ${formatZoneName(parsed.zoneId)}`);
+    }
+    if (parsed.description) {
+      setDescription(parsed.description);
+      appliedParts.push("Description filled");
+    }
+    setVoiceCommandStatus(
+      appliedParts.length > 0
+        ? `Voice command applied (${appliedParts.join(" · ")}).`
+        : "Voice command applied.",
+    );
+  }
+
+  function handleVoiceCommandSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    applyVoiceCommand(voiceCommandText);
+  }
+
   async function processFile(file: File) {
     setErrorMsg("");
     try {
@@ -162,6 +271,7 @@ export default function HomePage() {
     event.preventDefault();
     setErrorMsg("");
     setIntakeFeedback("");
+    setOcrBanner(null);
     setSubmitting(true);
 
     try {
@@ -180,11 +290,11 @@ export default function HomePage() {
           description: description.trim(),
           image_base64: compressedImage?.base64,
           image_mime_type: compressedImage?.mimeType,
-          reporter_uid: DEMO_USER_PROFILE.uid,
+          reporter_uid: user.uid,
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || "Intake submission failed.");
       }
@@ -192,10 +302,15 @@ export default function HomePage() {
       const createdItem = data.item as PublicItem;
       const piiCount = Number(data.pii_redacted_count ?? 0);
       setLastPiiCount(piiCount);
-      setLiveTraces((prev) => [...((data.traces ?? []) as AgentTraceEvent[]), ...prev]);
+      onAppendTraces((data.traces ?? []) as AgentTraceEvent[]);
       setIntakeFeedback(
-        `Logged "${createdItem.public_summary.title}" · ${piiCount} PII fields masked · ${((data.matches ?? []) as MatchCandidate[]).length} match(es) discovered.`,
+        `Logged "${createdItem.public_summary.title}" · ${piiCount} PII/clue region(s) masked · ${((data.matches ?? []) as MatchCandidate[]).length} match(es) discovered.`,
       );
+
+      const proactiveAlert = data.proactive_alert as NotificationRecord | null | undefined;
+      if (proactiveAlert?.type === "PROACTIVE_OCR_ALERT") {
+        setOcrBanner(proactiveAlert);
+      }
 
       if (createdItem.report_type === "LOST" && createdItem.urgency.level === "CRITICAL") {
         setPanicItem(createdItem);
@@ -206,6 +321,9 @@ export default function HomePage() {
       setDescription("");
       setCompressedImage(null);
       setCompressionInfo("");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       await refreshData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not submit report.");
@@ -233,12 +351,12 @@ export default function HomePage() {
   const unreadAlerts = notifications.filter((n) => !n.read);
 
   return (
-    <AppShell externalTraces={liveTraces}>
+    <>
       <div className="space-y-8">
         {/* Modern Obsidian Hero + Trust Strip */}
         <section
           aria-labelledby="hub-hero-heading"
-          className="rounded-2xl bg-[#111114] border border-white/10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6"
+          className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6"
         >
           <div className="space-y-3 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-xs font-semibold text-indigo-200">
@@ -250,13 +368,13 @@ export default function HomePage() {
               Lost something on campus? Let AI trace it back.
             </h1>
             <p className="text-sm text-zinc-300 leading-relaxed">
-              Submit a quick photo or description. One unified vision pass masks sensitive PII,
-              extracts sealed micro-defects for blind ownership verification, and computes campus
-              drift probability.
+              Submit a quick photo or voice description. One unified vision pass masks sensitive PII
+              and clues, extracts sealed micro-defects for blind ownership verification, and computes
+              campus drift probability.
             </p>
 
             {/* 3-Stat Trust Strip */}
-            <div className="pt-1 flex flex-wrap items-center gap-3 text-xs font-medium text-zinc-200">
+            <div className="pt-1 flex flex-wrap items-center gap-2.5 text-xs font-medium text-zinc-200">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#09090B] border border-white/10">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 &lt; 20s Reporting
@@ -277,13 +395,13 @@ export default function HomePage() {
             <div
               role="group"
               aria-label="Report mode"
-              className="inline-flex p-1 rounded-xl bg-[#09090B] border border-white/10"
+              className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-[#09090B] border border-white/10 w-full sm:w-auto"
             >
               <button
                 type="button"
                 aria-pressed={reportType === "LOST"}
                 onClick={() => setReportType("LOST")}
-                className={`px-4 py-2.5 rounded-lg text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                className={`px-3 sm:px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   reportType === "LOST"
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-zinc-300 hover:text-white hover:bg-white/5"
@@ -295,7 +413,7 @@ export default function HomePage() {
                 type="button"
                 aria-pressed={reportType === "FOUND"}
                 onClick={() => setReportType("FOUND")}
-                className={`px-4 py-2.5 rounded-lg text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                className={`px-3 sm:px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   reportType === "FOUND"
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-zinc-300 hover:text-white hover:bg-white/5"
@@ -316,11 +434,58 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* Hands-Free Quick Voice Command Bar */}
+        <section
+          aria-labelledby="voice-cmd-heading"
+          className="rounded-2xl bg-[#111114] border border-indigo-400/25 p-4 sm:p-5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              id="voice-cmd-heading"
+              htmlFor="voice-command-input"
+              className="text-xs font-semibold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5"
+            >
+              <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Quick Voice Command (Hands-Free Navigation &amp; Auto-Fill)</span>
+            </label>
+            <VoiceInputButton
+              compact
+              disabled={submitting}
+              label="Speak quick voice command"
+              onTranscript={applyVoiceCommand}
+            />
+          </div>
+
+          <form onSubmit={handleVoiceCommandSubmit} className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="voice-command-input"
+              type="text"
+              value={voiceCommandText}
+              onChange={(e) => setVoiceCommandText(e.target.value)}
+              placeholder='Try: "I found black earbuds at Central Library" or "Search blue water bottle"'
+              className="flex-1 rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-400"
+            />
+            <button
+              type="submit"
+              disabled={!voiceCommandText.trim()}
+              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-zinc-100 border border-white/10 text-xs font-semibold whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-indigo-400"
+            >
+              Apply Command
+            </button>
+          </form>
+
+          {voiceCommandStatus ? (
+            <p aria-live="polite" className="text-xs font-medium text-emerald-300">
+              {voiceCommandStatus}
+            </p>
+          ) : null}
+        </section>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Frictionless Intake Form */}
           <section
             aria-labelledby="intake-form-heading"
-            className="lg:col-span-7 rounded-2xl bg-[#111114] border border-white/10 p-6 space-y-5"
+            className="lg:col-span-7 rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="intake-form-heading" className="text-xl font-bold text-white">
@@ -329,7 +494,7 @@ export default function HomePage() {
               {lastPiiCount !== null ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 text-xs font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  PII Protected: {lastPiiCount} fields auto-redacted
+                  PII Protected: {lastPiiCount} region(s) auto-masked
                 </span>
               ) : null}
             </div>
@@ -358,13 +523,15 @@ export default function HomePage() {
                       Item Photo (Drag &amp; Drop or Browse · Auto-WebP &lt; 600 KB)
                     </label>
                     <p className="text-xs text-zinc-400">
-                      Sensitive faces, ID numbers, and card details are masked automatically.
+                      Sensitive faces, ID numbers, barcodes, and secret clues are selectively
+                      masked while keeping the product clearly visible.
                     </p>
                   </div>
                   <UploadCloud className="w-5 h-5 text-indigo-400 shrink-0" aria-hidden="true" />
                 </div>
 
                 <input
+                  ref={fileInputRef}
                   id="intake-photo"
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -390,7 +557,7 @@ export default function HomePage() {
                         className="h-1.5 w-1.5 rounded-full bg-emerald-400"
                         aria-hidden="true"
                       />
-                      PII Auto-Redaction Armed
+                      Selective PII &amp; Clue Shield Armed
                     </span>
                   </div>
                 ) : null}
@@ -414,7 +581,7 @@ export default function HomePage() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setZoneId(z.id)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                        className={`px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium border transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                           active
                             ? "bg-indigo-600 text-white border-indigo-500"
                             : "bg-[#09090B] text-zinc-300 border-white/10 hover:border-indigo-400/40 hover:text-white"
@@ -478,6 +645,7 @@ export default function HomePage() {
                   </label>
                   <VoiceInputButton
                     compact
+                    disabled={submitting}
                     label="Dictate item description"
                     onTranscript={(text) =>
                       setDescription((prev) => (prev ? `${prev} ${text}` : text))
@@ -493,7 +661,7 @@ export default function HomePage() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Describe color, brand, and any micro-scratches, stickers, or card details…"
-                  className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500"
+                  className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-400"
                 />
               </div>
 
@@ -507,14 +675,14 @@ export default function HomePage() {
                     <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                     <span>Running TraceBack Multi-Agent Pipeline</span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
                     {PIPELINE_STEPS.map((label, idx) => {
                       const done = idx < activeStepIdx;
                       const current = idx === activeStepIdx;
                       return (
                         <div
                           key={label}
-                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 ${
+                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 leading-tight ${
                             done
                               ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-200"
                               : current
@@ -525,7 +693,7 @@ export default function HomePage() {
                           {done ? (
                             <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
                           ) : null}
-                          <span className="truncate">{label}</span>
+                          <span>{label}</span>
                         </div>
                       );
                     })}
@@ -560,11 +728,36 @@ export default function HomePage() {
                 </Link>
               </div>
 
-              <div aria-live="polite">
+              <div aria-live="polite" className="space-y-2.5">
                 {intakeFeedback ? (
                   <p className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-sm font-medium">
                     {intakeFeedback}
                   </p>
+                ) : null}
+
+                {ocrBanner ? (
+                  <div
+                    role="status"
+                    className="p-3.5 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-indigo-100 text-xs space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold uppercase tracking-wider text-emerald-300">
+                        OCR Identity Radar Alert Fired
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 text-[10px] font-semibold">
+                        No Lost Report Needed
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-white">{ocrBanner.title}</p>
+                    <p className="text-zinc-200">{ocrBanner.message}</p>
+                    <Link
+                      href={`/verify/${ocrBanner.related_item_id}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition"
+                    >
+                      <span>Open Pre-Verified Ticket</span>
+                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </Link>
+                  </div>
                 ) : null}
               </div>
             </form>
@@ -602,33 +795,58 @@ export default function HomePage() {
                 {notifications.length === 0 ? (
                   <p className="text-sm text-zinc-400">No proactive alerts yet.</p>
                 ) : (
-                  notifications.slice(0, 3).map((notif) => (
-                    <article
-                      key={notif.id}
-                      className={`rounded-xl border p-3.5 text-xs space-y-2 transition ${
-                        notif.read
-                          ? "bg-[#09090B] border-white/10 text-zinc-300"
-                          : "bg-[#09090B] border-indigo-400/40 text-zinc-100"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-semibold text-white text-sm">{notif.title}</h3>
-                        {!notif.read ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[10px] font-semibold">
-                            New
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="text-zinc-300 leading-relaxed">{notif.message}</p>
-                      <Link
-                        href={`/verify/${notif.related_item_id}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 font-semibold transition"
+                  notifications.slice(0, 3).map((notif) => {
+                    const isOcr = notif.type === "PROACTIVE_OCR_ALERT";
+                    const isCctvUpdate = notif.type === "VERIFICATION_UPDATE";
+                    return (
+                      <article
+                        key={notif.id}
+                        className={`rounded-xl border p-3.5 text-xs space-y-2 transition ${
+                          notif.read
+                            ? "bg-[#09090B] border-white/10 text-zinc-300"
+                            : isOcr
+                              ? "bg-[#09090B] border-emerald-400/50 text-zinc-100"
+                              : "bg-[#09090B] border-indigo-400/40 text-zinc-100"
+                        }`}
                       >
-                        <span>Open Verification</span>
-                        <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                      </Link>
-                    </article>
-                  ))
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <h3 className="font-semibold text-white text-sm min-w-0">
+                            {notif.title}
+                          </h3>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isOcr ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 text-[10px] font-semibold">
+                                OCR Radar
+                              </span>
+                            ) : null}
+                            {!notif.read ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[10px] font-semibold">
+                                New
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <p className="text-zinc-300 leading-relaxed">{notif.message}</p>
+                        {isCctvUpdate ? (
+                          <Link
+                            href="/matches"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-indigo-200 border border-white/10 font-semibold transition"
+                          >
+                            <span>Check Matches Board</span>
+                            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                          </Link>
+                        ) : (
+                          <Link
+                            href={`/verify/${notif.related_item_id}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 font-semibold transition"
+                          >
+                            <span>Open Verification</span>
+                            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                          </Link>
+                        )}
+                      </article>
+                    );
+                  })
                 )}
               </div>
             </section>
@@ -650,10 +868,10 @@ export default function HomePage() {
                       className="rounded-xl border border-white/10 bg-[#09090B] p-3.5 space-y-2 text-xs hover:border-indigo-400/40 transition"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-semibold text-white text-sm">
+                        <h3 className="font-semibold text-white text-sm min-w-0">
                           {m.lost_item.public_summary.title} ↔ {m.found_item.public_summary.title}
                         </h3>
-                        <span className="font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 font-semibold tabular-nums">
+                        <span className="shrink-0 font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 font-semibold tabular-nums">
                           {Math.round(m.overall_score * 100)}%
                         </span>
                       </div>
@@ -662,7 +880,7 @@ export default function HomePage() {
                         {formatZoneName(m.found_item.zone_id)}
                       </p>
                       <Link
-                        href={`/verify/${m.found_item_id}`}
+                        href={`/verify/${m.found_item_id}?lost_item_id=${encodeURIComponent(m.lost_item_id)}`}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition"
                       >
                         <span>Claim &amp; Verify</span>
@@ -678,18 +896,19 @@ export default function HomePage() {
 
         {/* Public Spoiler-Free Evidence Preview */}
         <section aria-labelledby="recent-board-heading" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="min-w-0 space-y-1">
               <h2 id="recent-board-heading" className="text-xl font-bold text-white">
                 Recent Privacy-Shielded Cases ({items.length})
               </h2>
-              <p className="text-sm text-zinc-400">
-                Thumbnails are privacy-veiled and hidden micro-defects stay sealed server-side.
+              <p className="text-sm text-zinc-400 leading-relaxed">
+                Sensitive PII and identifying clues are selectively masked; hidden micro-defects
+                stay sealed server-side.
               </p>
             </div>
             <Link
               href="/explore"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-indigo-300 border border-white/10 text-sm font-medium transition"
+              className="shrink-0 self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-indigo-300 border border-white/10 text-sm font-medium transition"
             >
               <span>View All &amp; Campus Map</span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -714,10 +933,10 @@ export default function HomePage() {
       <WhatsAppImportModal
         open={whatsAppOpen}
         zones={CAMPUS_ZONES}
-        reporterUid={DEMO_USER_PROFILE.uid}
+        reporterUid={user.uid}
         onClose={() => setWhatsAppOpen(false)}
         onImported={(res) => {
-          setLiveTraces((prev) => [...res.traces, ...prev]);
+          onAppendTraces(res.traces);
           setIntakeFeedback(
             `WhatsApp Import: Filtered ${res.ignored_messages_count} noise messages, extracted ${res.extracted_items.length} reports, found ${res.instant_matches.length} instant matches.`,
           );
@@ -730,6 +949,21 @@ export default function HomePage() {
         item={panicItem}
         cctvSlip={panicSlip}
         onClose={() => setPanicOpen(false)}
+      />
+    </>
+  );
+}
+
+/**
+ * TraceBack Intake Hub (`/`).
+ */
+export default function HomePage() {
+  const [liveTraces, setLiveTraces] = useState<AgentTraceEvent[]>([]);
+
+  return (
+    <AppShell externalTraces={liveTraces}>
+      <HomeHubContent
+        onAppendTraces={(traces) => setLiveTraces((prev) => [...traces, ...prev])}
       />
     </AppShell>
   );

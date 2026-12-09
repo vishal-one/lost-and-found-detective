@@ -19,8 +19,10 @@ interface LeafletCampusMapProps {
 export default function LeafletCampusMap({ zones, items, matches }: LeafletCampusMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<string>(zones[0]?.id ?? "LECTURE_HALL_1");
 
+  // Initialize Leaflet map once
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) {
@@ -39,6 +41,26 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
       maxZoom: 19,
     }).addTo(map);
 
+    const group = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    layerGroupRef.current = group;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      layerGroupRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Update zone pins, counts, and drift polylines cleanly without resetting pan/zoom
+  useEffect(() => {
+    const group = layerGroupRef.current;
+    if (!group) {
+      return;
+    }
+    group.clearLayers();
+
     const zoneMap = new Map(zones.map((z) => [z.id, z]));
 
     // Draw downstream security-desk drift routes
@@ -56,7 +78,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
             dashArray: "6 6",
             opacity: 0.75,
           },
-        ).addTo(map);
+        ).addTo(group);
       }
     }
 
@@ -71,7 +93,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
           color: "#10b981",
           weight: 4,
           opacity: 0.9,
-        }).addTo(map);
+        }).addTo(group);
       }
     }
 
@@ -84,7 +106,7 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
         fillColor: isDesk ? "#059669" : "#4f46e5",
         fillOpacity: 0.9,
         weight: 2.5,
-      }).addTo(map);
+      }).addTo(group);
 
       marker.bindTooltip(`${formatZoneName(zone.id)}: ${count} item(s)`, {
         direction: "top",
@@ -92,13 +114,6 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
       });
       marker.on("click", () => setSelectedZoneId(zone.id));
     }
-
-    mapRef.current = map;
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-    };
   }, [zones, items, matches]);
 
   const selectedZone = zones.find((z) => z.id === selectedZoneId) ?? zones[0];
@@ -106,9 +121,10 @@ export default function LeafletCampusMap({ zones, items, matches }: LeafletCampu
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#111114]">
+      <div className="relative z-0 isolate rounded-2xl overflow-hidden border border-white/10 bg-[#111114]">
         <div
           ref={containerRef}
+          role="region"
           aria-label="Interactive Campus Drift Map"
           className="w-full h-80 sm:h-96"
         />

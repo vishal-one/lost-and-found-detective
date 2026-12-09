@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
   useSearchParams: () => new URLSearchParams(),
   useParams: () => ({ id: "item-found-earbuds-01" }),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 describe("WCAG 2.1 AA Accessibility, TraceBack Branding & Zero-Lag Loading", () => {

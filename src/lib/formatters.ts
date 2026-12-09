@@ -30,6 +30,10 @@ const STATUS_LABELS: Record<string, string> = {
   IN_PROGRESS: "In Progress",
   REJECTED: "Rejected",
   SCHEDULED: "Scheduled",
+  COMPLETED: "Completed",
+  FLAGGED: "Flagged",
+  SKIPPED: "Skipped",
+  ERROR: "Error",
 };
 
 const AGENT_LABELS: Record<string, string> = {
@@ -39,6 +43,22 @@ const AGENT_LABELS: Record<string, string> = {
   TriageNotifierAgent: "Triage & Notifier",
   RecoveryCoordinatorAgent: "Recovery Coordinator",
   Orchestrator: "Orchestrator",
+};
+
+const TRACE_ACTION_LABELS: Record<string, string> = {
+  UNIFIED_VISION_AND_EMBEDDING: "Unified Vision & Embedding",
+  UNIFIED_VISION_AND_PII_REDACTION: "Unified Vision & PII Redaction",
+  CAUSAL_GRAPH_AND_MICRODEFECT_MATCH: "Causal Graph & Micro-Defect Match",
+  OCR_AND_ALERT_ROUTING: "OCR & Alert Routing",
+  PROACTIVE_OCR_DIRECTORY_MATCH: "Proactive OCR Directory Match",
+  WHATSAPP_CHAOS_FILTER: "WhatsApp Chaos Filter",
+  START_BLIND_CHALLENGE: "Start Blind Verification",
+  EVALUATE_BLIND_RUBRIC: "Evaluate Blind Rubric",
+  GRAY_ZONE_ESCALATION: "Gray-Zone Escalation",
+  USER_MANAGEMENT_ESCALATION: "Campus Management Escalation",
+  SCHEDULE_SAFE_HANDOVER: "Schedule Safe Handover",
+  CONFIRM_OTP_AND_AWARD_KARMA: "Confirm OTP & Award Karma",
+  AGING_ESCALATION_SIMULATION: "Aging Locker Escalation",
 };
 
 function toTitleCase(raw: string): string {
@@ -69,6 +89,13 @@ export function formatCategory(category: string): string {
  */
 export function formatStatus(status: string): string {
   return STATUS_LABELS[status] ?? toTitleCase(status);
+}
+
+/**
+ * Formats an internal agent trace action key into a clean UI label.
+ */
+export function formatTraceAction(action: string): string {
+  return TRACE_ACTION_LABELS[action] ?? toTitleCase(action);
 }
 
 /**

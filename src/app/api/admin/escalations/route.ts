@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { runAgingEscalation, scheduleHandover } from "@/agents/recoveryCoordinator";
+import { formatCategory, formatZoneName } from "@/lib/formatters";
 import { getStore } from "@/services/store";
 
 const AdminActionSchema = z.object({
@@ -18,7 +19,14 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 export async function GET(): Promise<NextResponse> {
   try {
     const store = getStore();
-    const sessions = await store.listVerificationSessions();
+    const [sessions, items, failedUserUids] = await Promise.all([
+      store.listVerificationSessions(),
+      store.listPublicItems(false),
+      store.listFlaggedUserUids("ELECTRONICS", 3),
+    ]);
+
+    const itemById = new Map(items.map((i) => [i.id, i]));
+
     const escalations = sessions
       .filter((s) => s.status === "ESCALATED_ADMIN")
       .sort((a, b) => {
@@ -26,12 +34,24 @@ export async function GET(): Promise<NextResponse> {
         const bUser = b.escalation_source === "USER_REQUESTED" ? 1 : 0;
         if (aUser !== bUser) return bUser - aUser;
         return Date.parse(b.updated_at) - Date.parse(a.updated_at);
+      })
+      .map((s) => {
+        const linked = itemById.get(s.found_item_id);
+        return {
+          ...s,
+          item_title: linked?.public_summary.title ?? null,
+          item_category: linked ? formatCategory(linked.public_summary.category) : null,
+          item_zone: linked ? formatZoneName(linked.zone_id) : null,
+        };
       });
+
     const flaggedAccounts = Array.from(
-      new Set(sessions.filter((s) => s.account_flagged).map((s) => s.claimant_uid)),
+      new Set([
+        ...sessions.filter((s) => s.account_flagged).map((s) => s.claimant_uid),
+        ...failedUserUids,
+      ]),
     );
 
-    const items = await store.listPublicItems(false);
     const nowMs = Date.now();
     const agingItems = items.filter((item) => {
       if (item.report_type !== "FOUND" || item.status !== "OPEN") {

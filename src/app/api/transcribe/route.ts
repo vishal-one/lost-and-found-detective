@@ -1,15 +1,46 @@
+import { ThinkingLevel } from "@google/genai";
 import { NextResponse } from "next/server";
 import { MAX_AUDIO_DECODED_BYTES, TranscribeRequestSchema } from "@/schemas/detective";
 import { getServerConfig } from "@/services/env";
-import { getGeminiClient } from "@/services/geminiClient";
+import {
+  getCandidateModels,
+  getGeminiClient,
+  isTransientGeminiError,
+  markModelCooldown,
+} from "@/services/geminiClient";
 import { checkRateLimit, getRateLimitIdentifier } from "@/services/rateLimit";
 
 const TRANSCRIBE_PROMPT =
-  "Transcribe this campus lost-and-found voice recording accurately into clean, natural text. Preserve English, Hinglish, Hindi, or Telugu phrasing, brand names, colors, and campus locations. Return ONLY the transcript text with no quotes or preamble.";
+  "Transcribe the spoken words in this campus lost-and-found audio recording accurately into clean, natural text. Preserve English, Hinglish, Hindi, or Telugu phrasing, brand names, colors, and campus locations. If there is only silence or non-speech noise with no spoken words, return exactly NO_SPEECH. Return ONLY the transcript text with no quotes or preamble.";
+
+async function parseIncomingAudioPayload(request: Request): Promise<unknown> {
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("multipart/form-data")) {
+    const formData = await request.formData();
+    const audioField = formData.get("audio") ?? formData.get("file");
+    if (audioField instanceof Blob) {
+      const buf = Buffer.from(await audioField.arrayBuffer());
+      const mimeField = formData.get("mime_type");
+      const mimeType =
+        typeof mimeField === "string" && mimeField.trim()
+          ? mimeField.trim()
+          : audioField.type || "audio/webm";
+      return {
+        audio_base64: buf.toString("base64"),
+        mime_type: mimeType,
+      };
+    }
+    return {
+      audio_base64: typeof formData.get("audio_base64") === "string" ? formData.get("audio_base64") : "",
+      mime_type: typeof formData.get("mime_type") === "string" ? formData.get("mime_type") : "",
+    };
+  }
+  return request.json();
+}
 
 /**
- * Cross-browser audio transcription endpoint powered by Gemini multimodal (`GEMINI_MODEL`).
- * Accepts base64 WebM/MP4/OGG/WAV/MPEG recordings produced by standard `MediaRecorder`.
+ * Cross-browser audio transcription endpoint powered by Gemini multimodal (`GEMINI_MODEL` with fallback).
+ * Accepts base64 JSON or `multipart/form-data` WebM/M4A/OGG/WAV/MPEG recordings produced by `MediaRecorder`.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   const rate = checkRateLimit(`transcribe:${getRateLimitIdentifier(request)}`);
@@ -22,16 +53,17 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = await parseIncomingAudioPayload(request);
   } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid audio request payload." }, { status: 400 });
   }
 
   const parsed = TranscribeRequestSchema.safeParse(body);
   if (!parsed.success) {
+    const primaryIssue = parsed.error.issues[0]?.message;
     return NextResponse.json(
       {
-        error: "Invalid audio transcription request.",
+        error: primaryIssue || "Invalid audio transcription request.",
         issues: parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       },
       { status: 400 },
@@ -60,52 +92,81 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  try {
-    const config = getServerConfig();
-    const response = await client.models.generateContent({
-      model: config.geminiModel,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: TRANSCRIBE_PROMPT },
-            {
-              inlineData: {
-                mimeType: normalizedMime,
-                data: cleanBase64,
+  const config = getServerConfig();
+  const candidateModels = getCandidateModels(config.geminiModel, true);
+  let lastError: unknown;
+
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i]!;
+    try {
+      const response = await client.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: TRANSCRIBE_PROMPT },
+              {
+                inlineData: {
+                  mimeType: normalizedMime,
+                  data: cleanBase64,
+                },
               },
-            },
-          ],
+            ],
+          },
+        ],
+        config: {
+          temperature: 0,
+          ...(model.startsWith("gemini-4")
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
         },
-      ],
-    });
+      });
 
-    const transcript = (response.text ?? "")
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim();
+      const finishReason = response.candidates?.[0]?.finishReason;
+      const transcript = (response.text ?? "")
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
 
-    if (!transcript) {
-      return NextResponse.json(
-        { error: "No speech detected in the recording. Please speak closer to the mic." },
-        { status: 422 },
-      );
+      if (
+        !transcript ||
+        transcript === "NO_SPEECH" ||
+        /^\[?(inaudible|silence|no speech)\]?\.?$/i.test(transcript)
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              finishReason === "SAFETY"
+                ? "Audio could not be transcribed due to safety filtering. Try speaking again."
+                : "No speech detected in the recording. Please speak closer to the mic.",
+          },
+          { status: 422 },
+        );
+      }
+
+      return NextResponse.json({
+        transcript,
+        mime_type: normalizedMime,
+        provider: "gemini",
+        model,
+      });
+    } catch (err) {
+      lastError = err;
+      markModelCooldown(model, err);
+      if (i < candidateModels.length - 1 && isTransientGeminiError(err)) {
+        continue;
+      }
+      break;
     }
-
-    return NextResponse.json({
-      transcript,
-      mime_type: normalizedMime,
-      provider: "gemini",
-    });
-  } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : "Audio transcription failed.";
-    console.error("[/api/transcribe] Gemini audio error:", rawMsg);
-    return NextResponse.json(
-      {
-        error:
-          "Voice transcription service encountered an error. Please try again or type manually.",
-      },
-      { status: 502 },
-    );
   }
+
+  const rawMsg = lastError instanceof Error ? lastError.message : "Audio transcription failed.";
+  console.error("[/api/transcribe] Gemini audio error:", rawMsg);
+  return NextResponse.json(
+    {
+      error: "Voice transcription service encountered an error. Please try again or type manually.",
+    },
+    { status: 502 },
+  );
 }

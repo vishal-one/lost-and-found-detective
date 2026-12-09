@@ -1,3 +1,4 @@
+import { formatCategory } from "@/lib/formatters";
 import {
   BatchVisualComparisonSchema,
   type MatchCandidate,
@@ -91,7 +92,7 @@ function computeAttributeOverlap(
 
   if (lost.public_summary.category === found.public_summary.category) {
     score += 0.55;
-    reasons.push(`Category alignment (${lost.public_summary.category})`);
+    reasons.push(`Category alignment (${formatCategory(lost.public_summary.category)})`);
   }
 
   const lostColor = lost.public_summary.primary_color.toLowerCase();
@@ -280,8 +281,11 @@ export async function runSpatioTemporalMatching(
           note: entry.micro_defect_overlap_note,
         });
       }
-    } catch {
-      // Retain deterministic baselineVisualSim on API fallback
+    } catch (err) {
+      console.warn(
+        "[spatioTemporalMatcher] Batch visual comparison fallback:",
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 

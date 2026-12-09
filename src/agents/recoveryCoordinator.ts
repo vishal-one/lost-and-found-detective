@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import QRCode from "qrcode";
 import { runSpatioTemporalMatching } from "@/agents/spatioTemporalMatcher";
+import { formatCategory, formatZoneName } from "@/lib/formatters";
 import type { HandoffRecord, NotificationRecord, PublicItem } from "@/schemas/detective";
 import { computeDriftScore, getCampusZoneById } from "@/services/campusGraph";
 import type { GeminiAdapter } from "@/services/geminiClient";
@@ -63,6 +64,15 @@ export async function scheduleHandover(
     throw new Error("Blind ownership verification must be VERIFIED before scheduling handover.");
   }
 
+  // Reuse active scheduled/recovered ticket for the same verification session if already generated
+  const existingHandoffs = await store.listHandoffs();
+  const existing = existingHandoffs.find(
+    (h) => h.verification_id === params.verificationId && h.found_item_id === params.foundItemId,
+  );
+  if (existing) {
+    return existing;
+  }
+
   const foundItem = await store.getPublicItem(params.foundItemId);
   if (!foundItem) {
     throw new Error("Found item not found.");
@@ -116,13 +126,13 @@ export async function scheduleHandover(
     correlation_id: `corr-rec-${recoveryId}`,
     agent_name: "RecoveryCoordinatorAgent",
     action: "SCHEDULE_SAFE_HANDOVER",
-    summary: `Selected checkpoint ${chosenZoneId}, hashed 4-digit OTP, and generated QR recovery pass.`,
+    summary: `Selected checkpoint ${formatZoneName(chosenZoneId)}, hashed 4-digit OTP, and generated QR recovery pass.`,
     duration_ms: 4,
     status: "COMPLETED",
     timestamp: now,
   });
 
-  const zoneName = getCampusZoneById(chosenZoneId)?.name ?? chosenZoneId;
+  const zoneName = getCampusZoneById(chosenZoneId)?.name ?? formatZoneName(chosenZoneId);
   const notif: NotificationRecord = {
     id: `notif-handoff-${crypto.randomUUID().slice(0, 8)}`,
     recipient_uid: params.claimantUid,
@@ -140,8 +150,9 @@ export async function scheduleHandover(
 }
 
 /**
- * Verifies the 4-digit OTP against its SHA-256 hash, atomically marks the item `RECOVERED`
- * (archiving it from the public feed), and awards `+50 Campus Karma` to the Finder.
+ * Verifies the 4-digit OTP against its SHA-256 hash, atomically marks the found item
+ * (and any linked lost report) `RECOVERED` (archiving from active public listings),
+ * and awards `+50 Campus Karma` to the Finder.
  */
 export async function confirmHandover(
   recoveryId: string,
@@ -167,6 +178,22 @@ export async function confirmHandover(
   await store.addKarmaPoints(finderUid, KARMA_REWARD_POINTS);
   await store.updateItemStatus(handoff.found_item_id, "RECOVERED");
 
+  // Also archive any paired LOST item linked via the verification session or match pairs
+  const linkedLostIds = new Set<string>();
+  const session = await store.getVerificationSession(handoff.verification_id);
+  if (session?.lost_item_id) {
+    linkedLostIds.add(session.lost_item_id);
+  }
+  const allMatches = await store.listMatches();
+  for (const m of allMatches) {
+    if (m.found_item_id === handoff.found_item_id && m.overall_score >= 0.75) {
+      linkedLostIds.add(m.lost_item_id);
+    }
+  }
+  for (const lostId of linkedLostIds) {
+    await store.updateItemStatus(lostId, "RECOVERED");
+  }
+
   const updated: HandoffRecord = {
     ...handoff,
     karma_awarded: KARMA_REWARD_POINTS,
@@ -191,7 +218,7 @@ export async function confirmHandover(
     recipient_uid: finderUid,
     type: "RECOVERED",
     title: `Item Recovered! +${KARMA_REWARD_POINTS} Campus Karma Awarded`,
-    message: `Handover ${recoveryId} verified via OTP. Item archived from the public feed.`,
+    message: `Handover ${recoveryId} verified via OTP. Item archived from active public listings.`,
     related_item_id: handoff.found_item_id,
     match_score: 1,
     read: false,
@@ -232,33 +259,35 @@ export async function runAgingEscalation(
     return effectiveNowMs - createdMs >= SEVEN_DAYS_MS;
   });
 
-  let widenedMatchesCount = 0;
-  for (const agedItem of agedFoundItems) {
-    const evidence = await store.getPrivateEvidence(agedItem.id);
-    if (!evidence) {
-      continue;
-    }
-    const matches = await runSpatioTemporalMatching(agedItem, evidence, {
-      store,
-      gemini: deps.gemini,
-      threshold: 0.55,
-    });
-    widenedMatchesCount += matches.length;
-  }
+  const matchCounts = await Promise.all(
+    agedFoundItems.map(async (agedItem) => {
+      const evidence = await store.getPrivateEvidence(agedItem.id);
+      if (!evidence) {
+        return 0;
+      }
+      const matches = await runSpatioTemporalMatching(agedItem, evidence, {
+        store,
+        gemini: deps.gemini,
+        threshold: 0.55,
+      });
+      return matches.length;
+    }),
+  );
+  const widenedMatchesCount = matchCounts.reduce((sum, count) => sum + count, 0);
 
   const digestLines =
     agedFoundItems.length > 0
       ? agedFoundItems.map(
           (item) =>
-            `- [${item.public_summary.category}] ${item.public_summary.title} (${item.public_summary.primary_color}) @ ${item.zone_id}`,
+            `- [${formatCategory(item.public_summary.category)}] ${item.public_summary.title} (${item.public_summary.primary_color}) @ ${formatZoneName(item.zone_id)}`,
         )
       : ["- No unrecovered items over 7 days old."];
 
   const hostelDigestCard = [
-    "[Campus Lost & Found Weekly Hostel Digest — PII Safe]",
+    "[TraceBack Weekly Campus Digest — PII Safe]",
     `Escalated Items (${agedFoundItems.length}) • Widened Match Threshold: 55%`,
     ...digestLines,
-    "Reply inside the Detective app to pass spoiler-free blind verification.",
+    "Reply inside TraceBack to pass spoiler-free blind verification.",
   ].join("\n");
 
   return {

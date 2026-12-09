@@ -17,7 +17,7 @@ body {
     -apple-system,
     sans-serif;
   line-height: 1.5;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1,
@@ -53,7 +53,7 @@ a {
   );
 }
 
-/* Keyboard focus styles */
+/* Single unified keyboard focus ring */
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -61,6 +61,16 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid #818cf8;
   outline-offset: 2px;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

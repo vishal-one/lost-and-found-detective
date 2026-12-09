@@ -42,7 +42,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       style={{ colorScheme: "dark" }}
       className={`${jakarta.variable} ${inter.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen antialiased bg-[#09090B] text-zinc-50 overflow-x-hidden">
+      <body className="min-h-screen antialiased bg-[#09090B] text-zinc-50 overflow-x-clip">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:font-semibold"

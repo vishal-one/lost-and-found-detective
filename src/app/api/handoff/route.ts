@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import { confirmHandover, scheduleHandover } from "@/agents/recoveryCoordinator";
 import { RecoveryConfirmRequestSchema, RecoveryScheduleRequestSchema } from "@/schemas/detective";
+import { checkRateLimit, getRateLimitIdentifier } from "@/services/rateLimit";
 import { getStore } from "@/services/store";
 
 /**
- * Lists scheduled and completed recovery handoff plans.
+ * Lists scheduled and completed recovery handoff plans (with `otp_hash` stripped).
  */
 export async function GET(): Promise<NextResponse> {
   const store = getStore();
-  const handoffs = await store.listHandoffs();
+  const handoffs = (await store.listHandoffs()).map((h) => {
+    const clean = { ...h };
+    delete clean.otp_hash;
+    return clean;
+  });
   return NextResponse.json({ handoffs });
 }
 
@@ -53,6 +58,14 @@ export async function POST(request: Request): Promise<NextResponse> {
  * Confirms physical pickup using the 4-digit OTP code.
  */
 export async function PATCH(request: Request): Promise<NextResponse> {
+  const rate = checkRateLimit(`handoff-confirm:${getRateLimitIdentifier(request)}`);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Too many OTP confirmation attempts. Please try again shortly." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();

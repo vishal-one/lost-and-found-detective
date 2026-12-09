@@ -1,7 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useState, useTransition, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  useTransition,
+  type FormEvent,
+} from "react";
 import { LayoutGrid, Map as MapIcon, Search } from "lucide-react";
 import campusZonesRaw from "@/data/campusZones.json";
 import { AppShell } from "@/components/AppShell";
@@ -21,24 +29,24 @@ const LeafletCampusMap = dynamic(() => import("@/components/LeafletCampusMap"), 
 
 const CAMPUS_ZONES: CampusZone[] = campusZonesRaw as CampusZone[];
 
-/**
- * TraceBack Discovery & Campus Drift Map (`/explore`).
- * Unfiltered initial load returns immediately from cache without AI embedding calls;
- * Leaflet is strictly lazy-loaded only when the user selects the Map view.
- */
-export default function ExplorePage() {
-  const [query, setQuery] = useState<string>("");
+function ExploreInner() {
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams?.get("q")?.trim() ?? "";
+
+  const [query, setQuery] = useState<string>(initialQuery);
   const [typeFilter, setTypeFilter] = useState<"ALL" | "FOUND" | "LOST">("ALL");
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [viewMode, setViewMode] = useState<"GRID" | "MAP">("GRID");
   const [items, setItems] = useState<PublicItem[]>([]);
   const [matches, setMatches] = useState<MatchCandidate[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>("");
   const [isPending, startTransition] = useTransition();
 
   const fetchItems = useCallback(
     async (qVal: string, typeVal: string, zoneVal: string, includeMatches = false) => {
       setLoading(true);
+      setErrorMsg("");
       try {
         const params = new URLSearchParams();
         if (qVal.trim()) params.set("q", qVal.trim());
@@ -49,12 +57,14 @@ export default function ExplorePage() {
         const matchesPromise = includeMatches ? fetch("/api/matches") : null;
 
         const itemsRes = await itemsPromise;
-        if (itemsRes.ok) {
-          const d = await itemsRes.json();
-          startTransition(() => {
-            setItems((d.items ?? []) as PublicItem[]);
-          });
+        if (!itemsRes.ok) {
+          throw new Error("Could not load campus discovery cases.");
         }
+        const d = await itemsRes.json();
+        startTransition(() => {
+          setItems((d.items ?? []) as PublicItem[]);
+        });
+
         if (matchesPromise) {
           const matchesRes = await matchesPromise;
           if (matchesRes.ok) {
@@ -62,6 +72,10 @@ export default function ExplorePage() {
             setMatches((mData.matches ?? []) as MatchCandidate[]);
           }
         }
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to fetch campus discovery items.",
+        );
       } finally {
         setLoading(false);
       }
@@ -70,8 +84,9 @@ export default function ExplorePage() {
   );
 
   useEffect(() => {
-    void fetchItems("", "ALL", "ALL", false);
-  }, [fetchItems]);
+    setQuery(initialQuery);
+    void fetchItems(initialQuery, "ALL", "ALL", false);
+  }, [fetchItems, initialQuery]);
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -83,21 +98,21 @@ export default function ExplorePage() {
       <div className="space-y-6">
         <section
           aria-labelledby="explore-heading"
-          className="rounded-2xl bg-[#111114] border border-white/10 p-6 space-y-5"
+          className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-5"
         >
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <h1 id="explore-heading" className="text-2xl font-bold text-white">
                 Privacy-Shielded Discovery &amp; Campus Map
               </h1>
               <p className="text-sm text-zinc-300">
-                Search public reports semantically. Thumbnails stay veiled and micro-defects remain
-                sealed until blind ownership verification passes.
+                Search public reports semantically. Sensitive details are selectively masked and
+                micro-defects remain sealed until blind ownership verification passes.
               </p>
             </div>
 
             <div
-              className="inline-flex rounded-xl bg-[#09090B] p-1 border border-white/10 shrink-0"
+              className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-xl bg-[#09090B] p-1 border border-white/10 shrink-0"
               role="group"
               aria-label="View mode"
             >
@@ -105,7 +120,7 @@ export default function ExplorePage() {
                 type="button"
                 aria-pressed={viewMode === "GRID"}
                 onClick={() => setViewMode("GRID")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   viewMode === "GRID"
                     ? "bg-indigo-600 text-white"
                     : "text-zinc-300 hover:text-white hover:bg-white/5"
@@ -123,7 +138,7 @@ export default function ExplorePage() {
                     void fetchItems(query, typeFilter, zoneFilter, true);
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   viewMode === "MAP"
                     ? "bg-indigo-600 text-white"
                     : "text-zinc-300 hover:text-white hover:bg-white/5"
@@ -137,29 +152,19 @@ export default function ExplorePage() {
 
           <form
             onSubmit={handleSearch}
-            className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end"
           >
-            <div className="md:col-span-5">
-              <label
-                htmlFor="explore-search"
-                className="block text-xs font-medium text-zinc-300 mb-1.5"
-              >
-                Semantic Query (e.g., &quot;white earbuds&quot;, &quot;casio calculator&quot;)
-              </label>
-              <div className="flex items-start gap-2">
-                <input
-                  id="explore-search"
-                  name="q"
-                  type="search"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search by description, brand, or color…"
-                  className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500"
-                />
+            <div className="sm:col-span-2 lg:col-span-5">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="explore-search"
+                  className="block text-xs font-medium text-zinc-300"
+                >
+                  Semantic Query (e.g., &quot;white earbuds&quot;, &quot;casio calculator&quot;)
+                </label>
                 <VoiceInputButton
                   compact
+                  disabled={loading}
                   label="Speak semantic search query"
                   onTranscript={(text) => {
                     setQuery(text);
@@ -167,9 +172,20 @@ export default function ExplorePage() {
                   }}
                 />
               </div>
+              <input
+                id="explore-search"
+                name="q"
+                type="search"
+                autoComplete="off"
+                spellCheck={false}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search by description, brand, or color…"
+                className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-400"
+              />
             </div>
 
-            <div className="md:col-span-2">
+            <div className="lg:col-span-2">
               <label
                 htmlFor="explore-type"
                 className="block text-xs font-medium text-zinc-300 mb-1.5"
@@ -192,7 +208,7 @@ export default function ExplorePage() {
               </select>
             </div>
 
-            <div className="md:col-span-3">
+            <div className="lg:col-span-3">
               <label
                 htmlFor="explore-zone"
                 className="block text-xs font-medium text-zinc-300 mb-1.5"
@@ -218,7 +234,7 @@ export default function ExplorePage() {
               </select>
             </div>
 
-            <div className="md:col-span-2">
+            <div className="sm:col-span-2 lg:col-span-2">
               <button
                 type="submit"
                 className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
@@ -228,6 +244,15 @@ export default function ExplorePage() {
               </button>
             </div>
           </form>
+
+          {errorMsg ? (
+            <p
+              role="alert"
+              className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs font-medium text-rose-200"
+            >
+              {errorMsg}
+            </p>
+          ) : null}
         </section>
 
         <section aria-labelledby="explore-results-heading">
@@ -258,5 +283,22 @@ export default function ExplorePage() {
         </section>
       </div>
     </AppShell>
+  );
+}
+
+/**
+ * TraceBack Discovery & Campus Drift Map (`/explore`).
+ */
+export default function ExplorePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#09090B] text-zinc-300 flex items-center justify-center text-sm">
+          Loading Discovery Index...
+        </div>
+      }
+    >
+      <ExploreInner />
+    </Suspense>
   );
 }

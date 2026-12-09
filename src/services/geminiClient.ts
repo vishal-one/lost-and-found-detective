@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import type { z } from "zod";
 import { getServerConfig } from "@/services/env";
 
@@ -13,6 +13,12 @@ interface EmbeddingCacheEntry {
 const EMBEDDING_CACHE_MAX = 100;
 const EMBEDDING_CACHE_TTL_MS = 10 * 60 * 1000;
 const queryEmbeddingCache = new Map<string, EmbeddingCacheEntry>();
+const modelCooldownUntil = new Map<string, number>();
+
+export const FALLBACK_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+] as const;
 
 function getCachedEmbedding(key: string): number[] | null {
   const entry = queryEmbeddingCache.get(key);
@@ -23,7 +29,6 @@ function getCachedEmbedding(key: string): number[] | null {
     queryEmbeddingCache.delete(key);
     return null;
   }
-  // Refresh LRU order
   queryEmbeddingCache.delete(key);
   queryEmbeddingCache.set(key, entry);
   return entry.values;
@@ -43,7 +48,39 @@ function setCachedEmbedding(key: string, values: number[]): void {
 }
 
 /**
+ * Marks a model on temporary cooldown after `429 RESOURCE_EXHAUSTED` or `503 UNAVAILABLE`
+ * so subsequent requests skip straight to a healthy fallback model without waiting.
+ */
+export function markModelCooldown(model: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+
+  if (status === 429 || msg.includes("429") || msg.includes("resource_exhausted")) {
+    modelCooldownUntil.set(model, Date.now() + 10 * 60 * 1000);
+  } else if (status === 503 || msg.includes("503") || msg.includes("unavailable")) {
+    modelCooldownUntil.set(model, Date.now() + 30 * 1000);
+  }
+}
+
+/**
+ * Returns candidate models ordered by preference, skipping models on active cooldown
+ * unless all candidates are cooled down.
+ */
+export function getCandidateModels(primaryModel: string, allowFallbacks = true): string[] {
+  const all = allowFallbacks
+    ? Array.from(new Set([primaryModel, ...FALLBACK_GEMINI_MODELS]))
+    : [primaryModel];
+  const now = Date.now();
+  const active = all.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+  return active.length > 0 ? active : all;
+}
+
+/**
  * Returns a singleton `@google/genai` client when `GEMINI_API_KEY` is configured, or `null` otherwise.
+ * Disables slow built-in SDK retry stalls (`attempts: 1`) so multi-model failover executes immediately.
  */
 export function getGeminiClient(): GoogleGenAI | null {
   const { geminiApiKey } = getServerConfig();
@@ -53,31 +90,82 @@ export function getGeminiClient(): GoogleGenAI | null {
   if (cachedClient && cachedKey === geminiApiKey) {
     return cachedClient;
   }
-  cachedClient = new GoogleGenAI({ apiKey: geminiApiKey });
+  cachedClient = new GoogleGenAI({
+    apiKey: geminiApiKey,
+    httpOptions: {
+      timeout: 12_000,
+      retryOptions: {
+        attempts: 1,
+      },
+    },
+  });
   cachedKey = geminiApiKey;
   return cachedClient;
 }
 
+export type StructuredInputBlock =
+  | { type: "text"; text: string }
+  | {
+      type: "image";
+      data: string;
+      mime_type: "image/png" | "image/jpeg" | "image/webp";
+    }
+  | {
+      type: "audio";
+      data: string;
+      mime_type: string;
+    };
+
 export interface StructuredInteractionParams<T> {
   systemInstruction: string;
-  input:
-    | string
-    | Array<
-        | { type: "text"; text: string }
-        | {
-            type: "image";
-            data: string;
-            mime_type: "image/png" | "image/jpeg" | "image/webp";
-          }
-      >;
+  input: string | StructuredInputBlock[];
   responseJsonSchema: Record<string, unknown>;
   zodSchema: z.ZodType<T, z.ZodTypeDef, unknown>;
   model?: string;
 }
 
+function toGenerateContentParts(input: string | StructuredInputBlock[]): Part[] {
+  if (typeof input === "string") {
+    return [{ text: input }];
+  }
+
+  return input.map((block): Part => {
+    if (block.type === "text") {
+      return { text: block.text };
+    }
+    const cleaned = block.data.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+    return {
+      inlineData: {
+        data: cleaned,
+        mimeType: block.mime_type,
+      },
+    };
+  });
+}
+
+export function isTransientGeminiError(err: unknown): boolean {
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  if ([404, 429, 500, 502, 503, 504].includes(status)) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes("503") ||
+    msg.includes("unavailable") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("rate limit") ||
+    msg.includes("429")
+  );
+}
+
 /**
- * Executes a single structured JSON interaction via `@google/genai` `interactions.create`
- * and validates the returned JSON strictly against the supplied Zod schema.
+ * Executes a structured JSON request via `@google/genai` `models.generateContent`
+ * with low-latency thinking configuration, instant multi-model failover, and strict Zod validation.
  */
 export async function generateStructuredJson<T>(
   params: StructuredInteractionParams<T>,
@@ -88,31 +176,53 @@ export async function generateStructuredJson<T>(
   }
 
   const config = getServerConfig();
-  const interaction = await client.interactions.create({
-    model: params.model ?? config.geminiModel,
-    system_instruction: params.systemInstruction,
-    input: params.input,
-    response_format: params.responseJsonSchema,
-    response_mime_type: "application/json",
-    store: false,
-  });
+  const primaryModel = params.model ?? config.geminiModel;
+  const candidateModels = getCandidateModels(primaryModel, !params.model);
+  const parts = toGenerateContentParts(params.input);
 
-  const outputs = interaction.outputs ?? [];
-  const textParts = outputs
-    .filter((block): block is { type: "text"; text: string } => block.type === "text")
-    .map((block) => block.text);
+  let lastError: unknown;
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i]!;
+    try {
+      const response = await client.models.generateContent({
+        model,
+        contents: [{ role: "user", parts }],
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: "application/json",
+          responseJsonSchema: params.responseJsonSchema,
+          ...(model.startsWith("gemini-4")
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      });
 
-  const rawText = textParts.join("\n").trim();
-  if (!rawText) {
-    throw new Error("Gemini returned an empty structured response.");
+      const rawText = (response.text ?? "").trim();
+      if (!rawText) {
+        throw new Error(`Gemini (${model}) returned an empty structured response.`);
+      }
+
+      const cleaned = rawText
+        .replace(/^```json\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+      const parsed: unknown = JSON.parse(cleaned);
+      return params.zodSchema.parse(parsed);
+    } catch (err) {
+      lastError = err;
+      markModelCooldown(model, err);
+      const hasFallback = i < candidateModels.length - 1;
+      if (hasFallback && isTransientGeminiError(err)) {
+        console.warn(
+          `[geminiClient] Model ${model} failed (${err instanceof Error ? err.message.slice(0, 120) : "transient"}); failing over to next model.`,
+        );
+        continue;
+      }
+      throw err;
+    }
   }
 
-  const cleaned = rawText
-    .replace(/^```json\s*/i, "")
-    .replace(/```$/i, "")
-    .trim();
-  const parsed: unknown = JSON.parse(cleaned);
-  return params.zodSchema.parse(parsed);
+  throw lastError instanceof Error ? lastError : new Error("Gemini structured output failed.");
 }
 
 export interface MultimodalEmbeddingParams {

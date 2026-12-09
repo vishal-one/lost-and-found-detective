@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { Camera, CheckCircle2, Lock, Printer, QrCode } from "lucide-react";
 import campusZonesRaw from "@/data/campusZones.json";
@@ -22,6 +22,7 @@ function normalizeDeskZone(rawZone: string | null): string {
 function QuickLogInner() {
   const searchParams = useSearchParams();
   const lockedZoneId = normalizeDeskZone(searchParams.get("zone"));
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [description, setDescription] = useState<string>("");
   const [compressed, setCompressed] = useState<CompressedImageResult | null>(null);
@@ -81,14 +82,17 @@ function QuickLogInner() {
           reporter_uid: `desk-${lockedZoneId.toLowerCase()}`,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || "Quick log failed.");
       }
       setLoggedItem(data.item as PublicItem);
-      setTraces((data.traces ?? []) as AgentTraceEvent[]);
+      setTraces((prev) => [...((data.traces ?? []) as AgentTraceEvent[]), ...prev]);
       setDescription("");
       setCompressed(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Quick log failed.");
     } finally {
@@ -96,12 +100,14 @@ function QuickLogInner() {
     }
   }
 
+  const canSubmit = Boolean(compressed) || description.trim().length >= 5;
+
   return (
     <AppShell externalTraces={traces}>
       <div className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section
           aria-labelledby="quick-log-heading"
-          className="lg:col-span-7 rounded-2xl bg-[#111114] border border-white/10 p-6 space-y-5"
+          className="no-print lg:col-span-7 rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-5"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -123,12 +129,13 @@ function QuickLogInner() {
             <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-3">
               <label
                 htmlFor="quick-camera-input"
-                className="block text-sm font-medium text-zinc-100 flex items-center gap-2"
+                className="flex items-center gap-2 text-sm font-medium text-zinc-100"
               >
                 <Camera className="w-4 h-4 text-indigo-400" aria-hidden="true" />
                 <span>Snap Found Item Photo (Auto-WebP &amp; PII Masking)</span>
               </label>
               <input
+                ref={fileInputRef}
                 id="quick-camera-input"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -144,29 +151,27 @@ function QuickLogInner() {
             </div>
 
             <div>
-              <label
-                htmlFor="quick-note"
-                className="block text-sm font-medium text-zinc-100 mb-1.5"
-              >
-                Short Desk Note (Optional if photo attached)
-              </label>
-              <div className="flex items-start gap-2">
-                <input
-                  id="quick-note"
-                  type="text"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="e.g., Black Casio calculator turned in by student"
-                  className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="quick-note" className="block text-sm font-medium text-zinc-100">
+                  Short Desk Note (Optional if photo attached)
+                </label>
                 <VoiceInputButton
                   compact
+                  disabled={submitting}
                   label="Dictate guard desk note"
                   onTranscript={(text) =>
                     setDescription((prev) => (prev ? `${prev} ${text}` : text))
                   }
                 />
               </div>
+              <input
+                id="quick-note"
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g., Black Casio calculator turned in by student"
+                className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-400"
+              />
             </div>
 
             {errorMsg ? (
@@ -180,7 +185,7 @@ function QuickLogInner() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !canSubmit}
               className="w-full py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
               {submitting ? "Logging & Matching..." : "1-Tap Log Found Item"}
@@ -194,7 +199,7 @@ function QuickLogInner() {
                     Logged: {loggedItem.public_summary.title}
                   </p>
                   <p>
-                    Status: {formatStatus(loggedItem.status)} · PII Masked:{" "}
+                    Status: {formatStatus(loggedItem.status)} · PII/Clues Masked:{" "}
                     <span className="font-mono">{loggedItem.pii_redacted_count}</span>
                   </p>
                 </div>
@@ -206,18 +211,21 @@ function QuickLogInner() {
         {/* Printable Desk QR Code Generator */}
         <section
           aria-labelledby="desk-qr-heading"
-          className="lg:col-span-5 rounded-2xl bg-[#111114] border border-white/10 p-6 space-y-4"
+          className="lg:col-span-5 rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-4 print:border-zinc-300 print:bg-white print:text-black"
         >
-          <h2 id="desk-qr-heading" className="text-lg font-bold text-white flex items-center gap-2">
+          <h2
+            id="desk-qr-heading"
+            className="text-lg font-bold text-white print:text-black flex items-center gap-2"
+          >
             <QrCode className="w-5 h-5 text-indigo-400" aria-hidden="true" />
             Printable Guard Desk QR
           </h2>
-          <p className="text-xs text-zinc-300">
+          <p className="text-xs text-zinc-300 print:text-zinc-700">
             Print and place this QR code at any campus security desk for zero-login 5-second drop
             logging.
           </p>
 
-          <div>
+          <div className="no-print">
             <label
               htmlFor="qr-zone-select"
               className="block text-xs font-medium text-zinc-300 mb-1.5"
@@ -239,7 +247,10 @@ function QuickLogInner() {
           </div>
 
           {deskQrUrl ? (
-            <div className="flex flex-col items-center gap-3 p-4 rounded-xl bg-[#09090B] border border-white/10">
+            <div className="flex flex-col items-center gap-3 p-4 rounded-xl bg-[#09090B] border border-white/10 print:bg-white print:border-zinc-300">
+              <p className="text-sm font-bold text-white print:text-black">
+                {formatZoneName(qrGeneratorZone)}
+              </p>
               <img
                 src={deskQrUrl}
                 alt={`Printable Guard Quick-Log QR code for ${formatZoneName(qrGeneratorZone)}`}
@@ -247,11 +258,13 @@ function QuickLogInner() {
                 height={160}
                 className="w-40 h-40 rounded-lg bg-white p-2"
               />
-              <p className="text-xs font-mono text-indigo-300">/quick-log?zone={qrGeneratorZone}</p>
+              <p className="text-xs font-mono text-indigo-300 print:text-zinc-700 break-all text-center">
+                /quick-log?zone={qrGeneratorZone}
+              </p>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="no-print inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Print Desk Poster</span>

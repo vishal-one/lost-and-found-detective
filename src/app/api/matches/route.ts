@@ -33,7 +33,15 @@ function formatReporterMeta(
       reporter_role: "GUARD_DESK",
     };
   }
-  if (lower.includes("staff") || lower.includes("volunteer") || lower.includes("desk")) {
+  if (
+    lower.includes("staff") ||
+    lower.includes("volunteer") ||
+    lower.includes("desk") ||
+    lower.includes("warden") ||
+    lower.includes("janitor") ||
+    lower.includes("ta") ||
+    lower.includes("admin")
+  ) {
     return {
       reported_by_name: `${formattedZone} Desk`,
       reporter_role: "STAFF",

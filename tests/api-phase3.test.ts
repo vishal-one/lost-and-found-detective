@@ -7,8 +7,9 @@ import { GET as getHealth } from "@/app/api/health/route";
 import { GET as getItems, POST as postItem } from "@/app/api/items/route";
 import { POST as confirmRecovery } from "@/app/api/recovery/confirm/route";
 import { GET as getTraces } from "@/app/api/traces/route";
+import { POST as transcribeAudio } from "@/app/api/transcribe/route";
 import { POST as respondVerify } from "@/app/api/verify/respond/route";
-import { POST as startVerify } from "@/app/api/verify/start/route";
+import { GET as resumeVerify, POST as startVerify } from "@/app/api/verify/start/route";
 import { POST as whatsappImport } from "@/app/api/whatsapp-import/route";
 import { resetRateLimitStore } from "@/services/rateLimit";
 import { resetMemoryStore } from "@/services/store";
@@ -222,5 +223,62 @@ describe("Phase 3 Secure, Validated API Routes", () => {
     expect(limited.headers.get("Retry-After")).toBeTruthy();
 
     delete process.env.AI_RATE_LIMIT_MAX;
+  });
+
+  it("normalizes audio/webm;codecs=opus in POST /api/transcribe and resumes verified tickets via GET /api/verify/start", async () => {
+    const trRes = await transcribeAudio(
+      new Request("http://localhost/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.77" },
+        body: JSON.stringify({
+          audio_base64: "data:audio/webm;codecs=opus;base64,UklGRg==",
+          mime_type: "audio/webm;codecs=opus",
+        }),
+      }),
+    );
+    expect(trRes.status).toBe(200);
+    const trBody = await trRes.json();
+    expect(trBody.mime_type).toBe("audio/webm");
+    expect(typeof trBody.transcript).toBe("string");
+
+    // Verify GET /api/verify/start resumes an existing verified ticket without overwriting it
+    const startRes = await startVerify(
+      new Request("http://localhost/api/verify/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.78" },
+        body: JSON.stringify({
+          found_item_id: "item-found-earbuds-01",
+          lost_item_id: "item-lost-earbuds-01",
+          claimant_uid: "demo-student-01",
+        }),
+      }),
+    );
+    const { verification_id } = await startRes.json();
+
+    await respondVerify(
+      new Request("http://localhost/api/verify/respond", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.79" },
+        body: JSON.stringify({
+          found_item_id: "item-found-earbuds-01",
+          verification_id,
+          answer:
+            "Diagonal hairline scratch near USB-C port, neon lime-green lanyard loop, VK initials inside lid near lecture hall 1.",
+          secondary_proof_note: "Sony WF receipt attached",
+        }),
+      }),
+    );
+
+    const resumedRes = await resumeVerify(
+      new Request(
+        "http://localhost/api/verify/start?found_item_id=item-found-earbuds-01&claimant_uid=demo-student-01",
+      ),
+    );
+    expect(resumedRes.status).toBe(200);
+    const resumedBody = await resumedRes.json();
+    expect(resumedBody.session.status).toBe("VERIFIED");
+    expect(resumedBody.session.admin_comparison).toBeUndefined();
+    expect(resumedBody.recovery_ticket).not.toBeNull();
+    expect(resumedBody.recovery_ticket.otp_hash).toBeUndefined();
   });
 });

@@ -14,11 +14,17 @@ interface VoiceInputButtonProps {
 type VoiceStatus = "IDLE" | "RECORDING" | "TRANSCRIBING";
 
 const MAX_RECORDING_SECONDS = 20;
+const MIN_RECORDING_MS = 600;
+const MIN_AUDIO_BYTES = 250;
+const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
+const TRANSCRIBE_TIMEOUT_MS = 25_000;
+
 const CANDIDATE_AUDIO_MIMES = [
   "audio/webm;codecs=opus",
   "audio/webm",
-  "audio/mp4",
+  "audio/ogg;codecs=opus",
   "audio/ogg",
+  "audio/mp4",
 ] as const;
 
 function pickSupportedMimeType(): string | undefined {
@@ -42,7 +48,8 @@ function blobToBase64(blob: Blob): Promise<string> {
         reject(new Error("Could not read recorded audio."));
         return;
       }
-      const base64 = reader.result.split(",")[1] ?? "";
+      const commaIdx = reader.result.indexOf(",");
+      const base64 = commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result;
       if (!base64) {
         reject(new Error("Recorded audio was empty."));
         return;
@@ -55,8 +62,11 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 function mapMicErrorMessage(err: unknown): string {
-  const name = err instanceof Error ? err.name : "";
-  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+  const name =
+    typeof err === "object" && err !== null && "name" in err
+      ? String((err as { name?: unknown }).name ?? "")
+      : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
     return "Microphone blocked in browser settings. Allow microphone access and retry.";
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
@@ -65,7 +75,12 @@ function mapMicErrorMessage(err: unknown): string {
   if (name === "NotReadableError" || name === "TrackStartError") {
     return "Microphone is in use by another app. Close other audio apps and retry.";
   }
-  return err instanceof Error ? err.message : "Could not record audio in this browser.";
+  if (name === "NotSupportedError") {
+    return "Audio recording is not supported on this device or browser.";
+  }
+  return err instanceof Error && err.message
+    ? err.message
+    : "Could not record audio in this browser.";
 }
 
 /**
@@ -90,6 +105,8 @@ export function VoiceInputButton({
   const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef<boolean>(true);
   const cancelledRef = useRef<boolean>(false);
+  const hadErrorRef = useRef<boolean>(false);
+  const startTimeRef = useRef<number>(0);
 
   const cleanupTimersAndTracks = useCallback(() => {
     if (intervalRef.current) {
@@ -163,6 +180,7 @@ export function VoiceInputButton({
       streamRef.current = stream;
       chunksRef.current = [];
       cancelledRef.current = false;
+      hadErrorRef.current = false;
 
       const selectedMime = pickSupportedMimeType();
       const recorder = selectedMime
@@ -178,6 +196,7 @@ export function VoiceInputButton({
       };
 
       recorder.onerror = () => {
+        hadErrorRef.current = true;
         cleanupTimersAndTracks();
         if (mountedRef.current) {
           setStatus("IDLE");
@@ -186,28 +205,41 @@ export function VoiceInputButton({
       };
 
       recorder.onstop = async () => {
+        const elapsedMs = Date.now() - startTimeRef.current;
         const effectiveMime = recorder.mimeType || selectedMime || "audio/webm";
         cleanupTimersAndTracks();
 
-        if (!mountedRef.current || cancelledRef.current) {
+        if (!mountedRef.current || cancelledRef.current || hadErrorRef.current) {
           return;
         }
 
         const blob = new Blob(chunksRef.current, { type: effectiveMime });
         chunksRef.current = [];
 
-        if (blob.size <= 0) {
+        if (blob.size < MIN_AUDIO_BYTES || elapsedMs < MIN_RECORDING_MS) {
           setStatus("IDLE");
-          setErrorMsg("Recording was too short or empty. Hold for at least 1 second.");
+          setElapsedSeconds(0);
+          setErrorMsg("Recording was too short or empty. Speak for at least 1 second.");
+          return;
+        }
+
+        if (blob.size > MAX_AUDIO_BYTES) {
+          setStatus("IDLE");
+          setElapsedSeconds(0);
+          setErrorMsg("Recording exceeded 3 MB limit. Keep clips under 20 seconds.");
           return;
         }
 
         setStatus("TRANSCRIBING");
+        const abortController = new AbortController();
+        const timeoutId = setTimeout(() => abortController.abort(), TRANSCRIBE_TIMEOUT_MS);
+
         try {
           const base64Audio = await blobToBase64(blob);
           const res = await fetch("/api/transcribe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: abortController.signal,
             body: JSON.stringify({
               audio_base64: base64Audio,
               mime_type: effectiveMime,
@@ -226,11 +258,16 @@ export function VoiceInputButton({
           }
         } catch (err) {
           if (mountedRef.current) {
-            setErrorMsg(
-              err instanceof Error ? err.message : "Voice transcription failed. Try again.",
-            );
+            if (err instanceof Error && err.name === "AbortError") {
+              setErrorMsg("Voice transcription timed out. Please try again or type manually.");
+            } else {
+              setErrorMsg(
+                err instanceof Error ? err.message : "Voice transcription failed. Try again.",
+              );
+            }
           }
         } finally {
+          clearTimeout(timeoutId);
           if (mountedRef.current) {
             setStatus("IDLE");
             setElapsedSeconds(0);
@@ -240,6 +277,7 @@ export function VoiceInputButton({
 
       setElapsedSeconds(0);
       setStatus("RECORDING");
+      startTimeRef.current = Date.now();
       recorder.start();
 
       intervalRef.current = setInterval(() => {
@@ -270,7 +308,7 @@ export function VoiceInputButton({
   const isTranscribing = status === "TRANSCRIBING";
 
   return (
-    <div className={`inline-flex flex-col items-end gap-1 ${className}`}>
+    <div className={`relative inline-flex flex-col items-end gap-1 shrink-0 ${className}`}>
       <button
         type="button"
         disabled={disabled || isTranscribing}
@@ -286,7 +324,7 @@ export function VoiceInputButton({
               : "Click to speak"
         }
         className={`inline-flex items-center justify-center gap-1.5 rounded-lg border font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60 whitespace-nowrap ${
-          compact ? "px-2.5 py-1.5 text-xs" : "px-3.5 py-2 text-xs"
+          compact ? "px-2.5 py-1.5 text-xs min-h-[34px]" : "px-3.5 py-2 text-xs min-h-[38px]"
         } ${
           isRecording
             ? "bg-rose-500/20 hover:bg-rose-500/30 border-rose-400/50 text-rose-100"
@@ -318,7 +356,7 @@ export function VoiceInputButton({
       {errorMsg ? (
         <p
           role="alert"
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-200 bg-rose-500/15 border border-rose-500/30 rounded-md px-2 py-1 max-w-xs"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-200 bg-rose-950/95 border border-rose-500/40 rounded-md px-2.5 py-1 max-w-[260px] shadow-lg text-left"
         >
           <AlertCircle className="w-3 h-3 shrink-0 text-rose-400" aria-hidden="true" />
           <span>{errorMsg}</span>

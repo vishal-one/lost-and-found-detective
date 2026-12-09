@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
 import { confirmHandover } from "@/agents/recoveryCoordinator";
 import { RecoveryConfirmRequestSchema } from "@/schemas/detective";
+import { checkRateLimit, getRateLimitIdentifier } from "@/services/rateLimit";
 
 /**
  * Validates a 4-digit OTP / recovery ticket, marks the item RECOVERED,
  * archives it from the public feed, and awards +50 Campus Karma to the Finder.
  */
 export async function POST(request: Request): Promise<NextResponse> {
+  const rate = checkRateLimit(`recovery-confirm:${getRateLimitIdentifier(request)}`);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Too many OTP confirmation attempts. Please try again shortly." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+    );
+  }
   let body: unknown;
   try {
     body = await request.json();

@@ -1,5 +1,5 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { FieldValue, getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getStorage, type Storage } from "firebase-admin/storage";
 import { buildDemoSeed } from "@/data/demoSeed";
 import type {
@@ -41,6 +41,7 @@ export interface DetectiveStore {
   ): Promise<CampusDirectoryEntry | null>;
   getFailedClaimsCount(uid: string, category: ItemCategory): Promise<number>;
   incrementFailedClaims(uid: string, category: ItemCategory): Promise<number>;
+  listFlaggedUserUids(category?: ItemCategory, minCount?: number): Promise<string[]>;
   addKarmaPoints(uid: string, points: number): Promise<number>;
   getKarmaPoints(uid: string): Promise<number>;
   addAgentTrace(event: AgentTraceEvent): Promise<void>;
@@ -82,6 +83,44 @@ function getPublicListCache(): Map<string, PublicListCache> {
 
 function invalidatePublicListCache(): void {
   getPublicListCache().clear();
+}
+
+function normalizeIdToken(value: string | null | undefined): string {
+  return (value ?? "").replace(/[-\s]+/g, "").trim().toLowerCase();
+}
+
+function normalizeNameTokens(value: string | null | undefined): string[] {
+  return (value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+}
+
+function matchesDirectoryEntry(
+  entry: CampusDirectoryEntry,
+  rollOrIdNumber: string | null,
+  fullName: string | null,
+): boolean {
+  const normRoll = normalizeIdToken(rollOrIdNumber);
+  if (normRoll && normalizeIdToken(entry.roll_or_id_number) === normRoll) {
+    return true;
+  }
+
+  const normName = (fullName ?? "").trim().toLowerCase();
+  if (!normName) {
+    return false;
+  }
+  if (entry.full_name.toLowerCase() === normName) {
+    return true;
+  }
+
+  const inputTokens = normalizeNameTokens(fullName);
+  const entryTokens = normalizeNameTokens(entry.full_name);
+  if (inputTokens.length >= 2 && entryTokens.length >= 2) {
+    return entryTokens.every((tok) => inputTokens.includes(tok));
+  }
+  return false;
 }
 
 function createSeededMemoryState(): MemoryState {
@@ -186,7 +225,9 @@ class MemoryDetectiveStore implements DetectiveStore {
   }
 
   async listVerificationSessions(foundItemId?: string): Promise<VerificationSession[]> {
-    const all = Array.from(getMemoryState().verifications.values());
+    const all = Array.from(getMemoryState().verifications.values()).sort((a, b) =>
+      b.updated_at.localeCompare(a.updated_at),
+    );
     if (!foundItemId) {
       return all;
     }
@@ -238,20 +279,7 @@ class MemoryDetectiveStore implements DetectiveStore {
     fullName: string | null,
   ): Promise<CampusDirectoryEntry | null> {
     const dir = getMemoryState().campusDirectory;
-    const normRoll = rollOrIdNumber?.trim().toLowerCase();
-    const normName = fullName?.trim().toLowerCase();
-
-    return (
-      dir.find((entry) => {
-        if (normRoll && entry.roll_or_id_number.toLowerCase() === normRoll) {
-          return true;
-        }
-        if (normName && entry.full_name.toLowerCase() === normName) {
-          return true;
-        }
-        return false;
-      }) ?? null
-    );
+    return dir.find((entry) => matchesDirectoryEntry(entry, rollOrIdNumber, fullName)) ?? null;
   }
 
   async getFailedClaimsCount(uid: string, category: ItemCategory): Promise<number> {
@@ -263,6 +291,17 @@ class MemoryDetectiveStore implements DetectiveStore {
     const next = (getMemoryState().failedClaims.get(key) ?? 0) + 1;
     getMemoryState().failedClaims.set(key, next);
     return next;
+  }
+
+  async listFlaggedUserUids(category: ItemCategory = "ELECTRONICS", minCount = 3): Promise<string[]> {
+    const flagged: string[] = [];
+    const suffix = `:${category}`;
+    for (const [key, count] of getMemoryState().failedClaims.entries()) {
+      if (key.endsWith(suffix) && count >= minCount) {
+        flagged.push(key.slice(0, key.length - suffix.length));
+      }
+    }
+    return flagged;
   }
 
   async addKarmaPoints(uid: string, points: number): Promise<number> {
@@ -309,6 +348,11 @@ function getFirebaseAdminServices(): { db: Firestore; storage: Storage | null } 
   }
 
   const db = getFirestore(cachedFirebaseApp);
+  try {
+    db.settings({ ignoreUndefinedProperties: true });
+  } catch {
+    // Ignore if settings were already locked on warm instance
+  }
   const storage = config.firebaseStorageBucket ? getStorage(cachedFirebaseApp) : null;
   return { db, storage };
 }
@@ -330,23 +374,86 @@ class FirestoreDetectiveStore implements DetectiveStore {
   private async ensureSeeded(): Promise<void> {
     if (!globalForStore.__lfdFirestoreSeedPromise) {
       globalForStore.__lfdFirestoreSeedPromise = (async () => {
-        const snap = await this.db.collection("items").limit(1).get();
-        if (!snap.empty) {
+        const [
+          itemsSnap,
+          dirSnap,
+          matchesSnap,
+          verifSnap,
+          notifSnap,
+          traceSnap,
+        ] = await Promise.all([
+          this.db.collection("items").limit(1).get(),
+          this.db.collection("campus_directory").limit(1).get(),
+          this.db.collection("matches").limit(1).get(),
+          this.db.collection("verifications").limit(1).get(),
+          this.db.collection("notifications").limit(1).get(),
+          this.db.collection("agent_traces").limit(1).get(),
+        ]);
+
+        if (
+          !itemsSnap.empty &&
+          !dirSnap.empty &&
+          !matchesSnap.empty &&
+          !verifSnap.empty &&
+          !notifSnap.empty &&
+          !traceSnap.empty
+        ) {
           return;
         }
+
         const seed = buildDemoSeed();
         const batch = this.db.batch();
-        for (const item of seed.publicItems) {
-          batch.set(this.db.collection("items").doc(item.id), stripPrivateEvidence(item));
+        let ops = 0;
+
+        if (itemsSnap.empty) {
+          for (const item of seed.publicItems) {
+            batch.set(this.db.collection("items").doc(item.id), stripPrivateEvidence(item));
+            ops += 1;
+          }
+          for (const ev of seed.privateEvidence) {
+            batch.set(this.db.collection("items_private").doc(ev.item_id), ev);
+            ops += 1;
+          }
         }
-        for (const ev of seed.privateEvidence) {
-          batch.set(this.db.collection("items_private").doc(ev.item_id), ev);
+        if (dirSnap.empty) {
+          for (const member of seed.campusDirectory) {
+            batch.set(this.db.collection("campus_directory").doc(member.uid), member);
+            ops += 1;
+          }
         }
-        for (const member of seed.campusDirectory) {
-          batch.set(this.db.collection("campus_directory").doc(member.uid), member);
+        if (matchesSnap.empty) {
+          for (const match of seed.matches) {
+            const pairKey = `${match.lost_item_id}__${match.found_item_id}`;
+            batch.set(this.db.collection("matches").doc(pairKey), match);
+            ops += 1;
+          }
         }
-        await batch.commit();
-      })();
+        if (verifSnap.empty) {
+          for (const verif of seed.verifications) {
+            batch.set(this.db.collection("verifications").doc(verif.id), verif);
+            ops += 1;
+          }
+        }
+        if (notifSnap.empty) {
+          for (const notif of seed.notifications) {
+            batch.set(this.db.collection("notifications").doc(notif.id), notif);
+            ops += 1;
+          }
+        }
+        if (traceSnap.empty) {
+          for (const trace of seed.agentTraces) {
+            batch.set(this.db.collection("agent_traces").doc(trace.id), trace);
+            ops += 1;
+          }
+        }
+
+        if (ops > 0) {
+          await batch.commit();
+        }
+      })().catch((err) => {
+        globalForStore.__lfdFirestoreSeedPromise = undefined;
+        throw err;
+      });
     }
     await globalForStore.__lfdFirestoreSeedPromise;
   }
@@ -391,25 +498,32 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async getPublicItem(id: string): Promise<PublicItem | null> {
+    await this.ensureSeeded();
     const doc = await this.db.collection("items").doc(id).get();
     return doc.exists ? stripPrivateEvidence(doc.data() as PublicItem) : null;
   }
 
   async getPrivateEvidence(itemId: string): Promise<PrivateItemEvidence | null> {
+    await this.ensureSeeded();
     const doc = await this.db.collection("items_private").doc(itemId).get();
     return doc.exists ? (doc.data() as PrivateItemEvidence) : null;
   }
 
   async saveItem(publicItem: PublicItem, privateEvidence: PrivateItemEvidence): Promise<void> {
+    await this.ensureSeeded();
     const storedRaw = await this.maybeUploadImage(
       `items-private/${publicItem.id}/raw`,
       privateEvidence.raw_image_data_url,
     );
+    // Keep private evidence under Firestore's 1 MiB document cap even if Storage bucket isn't attached
+    const safeRawForDoc =
+      storedRaw && storedRaw.length > 650_000 ? "stored-omitted-size-limit" : storedRaw;
+
     await this.db.collection("items").doc(publicItem.id).set(stripPrivateEvidence(publicItem));
     await this.db
       .collection("items_private")
       .doc(publicItem.id)
-      .set({ ...privateEvidence, raw_image_data_url: storedRaw });
+      .set({ ...privateEvidence, raw_image_data_url: safeRawForDoc });
     invalidatePublicListCache();
   }
 
@@ -419,34 +533,49 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async listMatches(): Promise<MatchCandidate[]> {
-    const snap = await this.db
-      .collection("matches")
-      .orderBy("overall_score", "desc")
-      .limit(50)
-      .get();
-    return snap.docs.map((d) => d.data() as MatchCandidate);
+    await this.ensureSeeded();
+    const [snap, publicItems] = await Promise.all([
+      this.db.collection("matches").orderBy("overall_score", "desc").limit(50).get(),
+      this.listPublicItems(true),
+    ]);
+    const itemById = new Map(publicItems.map((i) => [i.id, i]));
+    return snap.docs.map((d) => {
+      const m = d.data() as MatchCandidate;
+      return {
+        ...m,
+        lost_item: stripPrivateEvidence(itemById.get(m.lost_item_id) ?? m.lost_item),
+        found_item: stripPrivateEvidence(itemById.get(m.found_item_id) ?? m.found_item),
+      };
+    });
   }
 
   async saveMatches(matches: MatchCandidate[]): Promise<void> {
     const batch = this.db.batch();
     for (const m of matches) {
       const pairKey = `${m.lost_item_id}__${m.found_item_id}`;
-      batch.set(this.db.collection("matches").doc(pairKey), m);
+      batch.set(this.db.collection("matches").doc(pairKey), {
+        ...m,
+        lost_item: stripPrivateEvidence(m.lost_item),
+        found_item: stripPrivateEvidence(m.found_item),
+      });
     }
     await batch.commit();
   }
 
   async getVerificationSession(id: string): Promise<VerificationSession | null> {
+    await this.ensureSeeded();
     const doc = await this.db.collection("verifications").doc(id).get();
     return doc.exists ? (doc.data() as VerificationSession) : null;
   }
 
   async listVerificationSessions(foundItemId?: string): Promise<VerificationSession[]> {
+    await this.ensureSeeded();
     const ref = foundItemId
       ? this.db.collection("verifications").where("found_item_id", "==", foundItemId)
-      : this.db.collection("verifications");
+      : this.db.collection("verifications").orderBy("updated_at", "desc");
     const snap = await ref.limit(50).get();
-    return snap.docs.map((d) => d.data() as VerificationSession);
+    const list = snap.docs.map((d) => d.data() as VerificationSession);
+    return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
 
   async saveVerificationSession(session: VerificationSession): Promise<void> {
@@ -454,6 +583,7 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async listNotifications(recipientUid?: string): Promise<NotificationRecord[]> {
+    await this.ensureSeeded();
     const snap = await this.db
       .collection("notifications")
       .orderBy("created_at", "desc")
@@ -501,10 +631,11 @@ class FirestoreDetectiveStore implements DetectiveStore {
     rollOrIdNumber: string | null,
     fullName: string | null,
   ): Promise<CampusDirectoryEntry | null> {
+    await this.ensureSeeded();
     if (rollOrIdNumber) {
       const snap = await this.db
         .collection("campus_directory")
-        .where("roll_or_id_number", "==", rollOrIdNumber.trim())
+        .where("roll_or_id_number", "==", rollOrIdNumber.trim().toUpperCase())
         .limit(1)
         .get();
       if (!snap.empty && snap.docs[0]) {
@@ -521,7 +652,11 @@ class FirestoreDetectiveStore implements DetectiveStore {
         return snap.docs[0].data() as CampusDirectoryEntry;
       }
     }
-    return null;
+
+    // Fallback case-insensitive & token-normalized scan over campus_directory
+    const allSnap = await this.db.collection("campus_directory").limit(200).get();
+    const entries = allSnap.docs.map((d) => d.data() as CampusDirectoryEntry);
+    return entries.find((entry) => matchesDirectoryEntry(entry, rollOrIdNumber, fullName)) ?? null;
   }
 
   async getFailedClaimsCount(uid: string, category: ItemCategory): Promise<number> {
@@ -531,20 +666,31 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async incrementFailedClaims(uid: string, category: ItemCategory): Promise<number> {
-    const current = await this.getFailedClaimsCount(uid, category);
-    const next = current + 1;
     await this.db
       .collection("user_stats")
       .doc(uid)
-      .set({ failed_claims: { [category]: next } }, { merge: true });
-    return next;
+      .set({ failed_claims: { [category]: FieldValue.increment(1) } }, { merge: true });
+    return this.getFailedClaimsCount(uid, category);
+  }
+
+  async listFlaggedUserUids(category: ItemCategory = "ELECTRONICS", minCount = 3): Promise<string[]> {
+    const snap = await this.db.collection("user_stats").limit(200).get();
+    const flagged: string[] = [];
+    for (const doc of snap.docs) {
+      const data = doc.data() as { failed_claims?: Record<string, number> } | undefined;
+      if ((data?.failed_claims?.[category] ?? 0) >= minCount) {
+        flagged.push(doc.id);
+      }
+    }
+    return flagged;
   }
 
   async addKarmaPoints(uid: string, points: number): Promise<number> {
-    const current = await this.getKarmaPoints(uid);
-    const next = current + points;
-    await this.db.collection("user_stats").doc(uid).set({ karma_points: next }, { merge: true });
-    return next;
+    await this.db
+      .collection("user_stats")
+      .doc(uid)
+      .set({ karma_points: FieldValue.increment(points) }, { merge: true });
+    return this.getKarmaPoints(uid);
   }
 
   async getKarmaPoints(uid: string): Promise<number> {
@@ -558,6 +704,7 @@ class FirestoreDetectiveStore implements DetectiveStore {
   }
 
   async listAgentTraces(correlationId?: string): Promise<AgentTraceEvent[]> {
+    await this.ensureSeeded();
     const ref = correlationId
       ? this.db.collection("agent_traces").where("correlation_id", "==", correlationId)
       : this.db.collection("agent_traces").orderBy("timestamp", "desc");
@@ -567,6 +714,7 @@ class FirestoreDetectiveStore implements DetectiveStore {
 }
 
 let cachedFirestoreStore: FirestoreDetectiveStore | null = null;
+let firestoreInitFailed = false;
 const memoryStoreSingleton = new MemoryDetectiveStore();
 
 /**
@@ -575,7 +723,7 @@ const memoryStoreSingleton = new MemoryDetectiveStore();
  */
 export function getStore(): DetectiveStore {
   const config = getServerConfig();
-  if (config.demoMode) {
+  if (config.demoMode || firestoreInitFailed) {
     return memoryStoreSingleton;
   }
   try {
@@ -583,7 +731,12 @@ export function getStore(): DetectiveStore {
       cachedFirestoreStore = new FirestoreDetectiveStore();
     }
     return cachedFirestoreStore;
-  } catch {
+  } catch (err) {
+    firestoreInitFailed = true;
+    console.error(
+      "[store] Falling back to memory store after Firebase Admin initialization failure:",
+      err instanceof Error ? err.message : String(err),
+    );
     return memoryStoreSingleton;
   }
 }

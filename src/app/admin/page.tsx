@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { AlertOctagon, Clock, Copy, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { VoiceInputButton } from "@/components/VoiceInputButton";
@@ -9,6 +9,18 @@ import type { PublicItem, VerificationSession } from "@/schemas/detective";
 
 type AdminTab = "ESCALATIONS" | "AGING" | "WATCHLIST";
 
+interface EnrichedEscalation extends VerificationSession {
+  item_title?: string | null;
+  item_category?: string | null;
+  item_zone?: string | null;
+}
+
+const ADMIN_TABS: Array<{ id: AdminTab; label: string }> = [
+  { id: "ESCALATIONS", label: "Escalations & Support Requests" },
+  { id: "AGING", label: "Aging Lockers" },
+  { id: "WATCHLIST", label: "Anti-Scam Watchlist" },
+];
+
 /**
  * TraceBack Security Admin Center (`/admin`).
  * Provides Gray-Zone Escalation review (Approve/Reject), 7-day Aging Lockers with live
@@ -16,25 +28,29 @@ type AdminTab = "ESCALATIONS" | "AGING" | "WATCHLIST";
  */
 export default function SecurityAdminPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>("ESCALATIONS");
-  const [escalations, setEscalations] = useState<VerificationSession[]>([]);
+  const [escalations, setEscalations] = useState<EnrichedEscalation[]>([]);
   const [flaggedAccounts, setFlaggedAccounts] = useState<string[]>([]);
   const [agingItems, setAgingItems] = useState<PublicItem[]>([]);
   const [digestCard, setDigestCard] = useState<string>("");
   const [adminNotes, setAdminNotes] = useState<Record<string, string>>({});
   const [statusMessage, setStatusMessage] = useState<string>("");
+  const [errorMessage, setErrorMessage] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
 
   const loadAdminState = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/escalations");
-      if (res.ok) {
-        const data = await res.json();
-        setEscalations((data.escalations ?? []) as VerificationSession[]);
-        setFlaggedAccounts((data.flagged_accounts ?? []) as string[]);
-        setAgingItems((data.aging_items ?? []) as PublicItem[]);
+      const res = await fetch("/api/admin/escalations", { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error("Could not load Security Admin queue.");
       }
-    } catch {
-      // Ignore transient errors
+      const data = await res.json();
+      setEscalations((data.escalations ?? []) as EnrichedEscalation[]);
+      setFlaggedAccounts((data.flagged_accounts ?? []) as string[]);
+      setAgingItems((data.aging_items ?? []) as PublicItem[]);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to load admin escalations.",
+      );
     }
   }, []);
 
@@ -45,6 +61,7 @@ export default function SecurityAdminPage() {
   async function handleResolution(action: "APPROVE" | "REJECT", targetId: string) {
     setBusy(true);
     setStatusMessage("");
+    setErrorMessage("");
     try {
       const res = await fetch("/api/admin/escalations", {
         method: "PATCH",
@@ -56,7 +73,7 @@ export default function SecurityAdminPage() {
             adminNotes[targetId]?.trim() || `Reviewed in Security Admin Center (${action})`,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || "Admin action failed.");
       }
@@ -67,7 +84,7 @@ export default function SecurityAdminPage() {
       );
       await loadAdminState();
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Action failed.");
+      setErrorMessage(err instanceof Error ? err.message : "Action failed.");
     } finally {
       setBusy(false);
     }
@@ -76,19 +93,26 @@ export default function SecurityAdminPage() {
   async function handleSimulateSevenDays() {
     setBusy(true);
     setStatusMessage("");
+    setErrorMessage("");
     try {
       const res = await fetch("/api/admin/escalations", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "SIMULATE_7_DAYS" }),
       });
-      const data = await res.json();
-      if (res.ok && data.escalation) {
-        setDigestCard(data.escalation.hostelDigestCard as string);
-        setStatusMessage(
-          `Simulated +7 days: escalated ${data.escalation.agedItemsCount} aging item(s) and found ${data.escalation.widenedMatchesCount} widened match(es) at 55% threshold.`,
-        );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.escalation) {
+        throw new Error(data.error || "Aging escalation simulation failed.");
       }
+      setDigestCard(data.escalation.hostelDigestCard as string);
+      setStatusMessage(
+        `Simulated +7 days: escalated ${data.escalation.agedItemsCount} aging item(s) and found ${data.escalation.widenedMatchesCount} widened match(es) at 55% threshold.`,
+      );
+      await loadAdminState();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not run +7 days simulation.",
+      );
     } finally {
       setBusy(false);
     }
@@ -100,12 +124,29 @@ export default function SecurityAdminPage() {
     setStatusMessage("Copied privacy-safe Hostel WhatsApp Digest Card to clipboard.");
   }
 
+  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const idx = ADMIN_TABS.findIndex((t) => t.id === activeTab);
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setActiveTab(ADMIN_TABS[(idx + 1) % ADMIN_TABS.length]!.id);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setActiveTab(ADMIN_TABS[(idx - 1 + ADMIN_TABS.length) % ADMIN_TABS.length]!.id);
+    }
+  }
+
+  const tabCounts: Record<AdminTab, number> = {
+    ESCALATIONS: escalations.length,
+    AGING: agingItems.length,
+    WATCHLIST: flaggedAccounts.length,
+  };
+
   return (
     <AppShell>
       <div className="space-y-6">
         <section
           aria-labelledby="admin-heading"
-          className="rounded-2xl bg-[#111114] border border-white/10 p-6 space-y-4"
+          className="rounded-2xl bg-[#111114] border border-white/10 p-5 sm:p-6 space-y-4"
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
@@ -120,47 +161,30 @@ export default function SecurityAdminPage() {
             <div
               role="tablist"
               aria-label="Admin sections"
+              onKeyDown={handleTabKeyDown}
               className="inline-flex flex-wrap gap-1.5 rounded-xl bg-[#09090B] p-1 border border-white/10"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "ESCALATIONS"}
-                onClick={() => setActiveTab("ESCALATIONS")}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                  activeTab === "ESCALATIONS"
-                    ? "bg-indigo-600 text-white"
-                    : "text-zinc-300 hover:text-white hover:bg-white/5"
-                }`}
-              >
-                Escalations &amp; Support Requests ({escalations.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "AGING"}
-                onClick={() => setActiveTab("AGING")}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                  activeTab === "AGING"
-                    ? "bg-indigo-600 text-white"
-                    : "text-zinc-300 hover:text-white hover:bg-white/5"
-                }`}
-              >
-                Aging Lockers ({agingItems.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "WATCHLIST"}
-                onClick={() => setActiveTab("WATCHLIST")}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                  activeTab === "WATCHLIST"
-                    ? "bg-indigo-600 text-white"
-                    : "text-zinc-300 hover:text-white hover:bg-white/5"
-                }`}
-              >
-                Anti-Scam Watchlist ({flaggedAccounts.length})
-              </button>
+              {ADMIN_TABS.map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    id={`tab-${tab.id.toLowerCase()}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={`panel-${tab.id.toLowerCase()}`}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                      selected
+                        ? "bg-indigo-600 text-white"
+                        : "text-zinc-300 hover:text-white hover:bg-white/5"
+                    }`}
+                  >
+                    {tab.label} ({tabCounts[tab.id]})
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -171,10 +195,24 @@ export default function SecurityAdminPage() {
               </p>
             ) : null}
           </div>
+
+          {errorMessage ? (
+            <p
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-medium"
+            >
+              {errorMessage}
+            </p>
+          ) : null}
         </section>
 
         {activeTab === "ESCALATIONS" ? (
-          <section aria-labelledby="esc-tab-heading" className="space-y-4">
+          <section
+            id="panel-escalations"
+            role="tabpanel"
+            aria-labelledby="tab-escalations"
+            className="space-y-4"
+          >
             <h2 id="esc-tab-heading" className="text-lg font-bold text-white">
               Escalations &amp; Support Requests
             </h2>
@@ -188,11 +226,18 @@ export default function SecurityAdminPage() {
                     className="rounded-2xl bg-[#111114] border border-white/10 hover:border-indigo-400/40 p-5 space-y-3 transition"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <p className="text-sm font-semibold text-white">
-                          Session <span className="font-mono">{esc.id}</span> · Item{" "}
-                          <span className="font-mono">{esc.found_item_id}</span>
+                          {esc.item_title ? `${esc.item_title}` : `Item ${esc.found_item_id}`}{" "}
+                          <span className="font-mono text-xs text-zinc-400">
+                            ({esc.id})
+                          </span>
                         </p>
+                        {esc.item_zone ? (
+                          <span className="px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10 text-[11px] font-medium">
+                            {esc.item_zone}
+                          </span>
+                        ) : null}
                         {esc.escalation_source === "USER_REQUESTED" ? (
                           <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/30 text-[11px] font-semibold">
                             User Requested Help
@@ -204,7 +249,7 @@ export default function SecurityAdminPage() {
                           </span>
                         ) : null}
                       </div>
-                      <span className="font-mono px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-200 border border-indigo-400/30 text-xs font-semibold tabular-nums">
+                      <span className="shrink-0 font-mono px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-200 border border-indigo-400/30 text-xs font-semibold tabular-nums">
                         {esc.points_score ?? Math.round(esc.confidence_score * 100)}/100 Score
                       </span>
                     </div>
@@ -243,26 +288,16 @@ export default function SecurityAdminPage() {
                     </p>
 
                     <div>
-                      <label
-                        htmlFor={`admin-note-${esc.id}`}
-                        className="block text-xs font-medium text-zinc-300 mb-1"
-                      >
-                        Optional Admin Reply / Desk Note
-                      </label>
-                      <div className="flex items-start gap-2">
-                        <input
-                          id={`admin-note-${esc.id}`}
-                          type="text"
-                          maxLength={500}
-                          value={adminNotes[esc.id] ?? ""}
-                          onChange={(e) =>
-                            setAdminNotes((prev) => ({ ...prev, [esc.id]: e.target.value }))
-                          }
-                          placeholder="e.g., Bring student ID card to Security Desk between 2–5 PM"
-                          className="w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500"
-                        />
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor={`admin-note-${esc.id}`}
+                          className="block text-xs font-medium text-zinc-300"
+                        >
+                          Optional Admin Reply / Desk Note
+                        </label>
                         <VoiceInputButton
                           compact
+                          disabled={busy}
                           label="Dictate admin note"
                           onTranscript={(text) =>
                             setAdminNotes((prev) => ({
@@ -272,6 +307,17 @@ export default function SecurityAdminPage() {
                           }
                         />
                       </div>
+                      <input
+                        id={`admin-note-${esc.id}`}
+                        type="text"
+                        maxLength={500}
+                        value={adminNotes[esc.id] ?? ""}
+                        onChange={(e) =>
+                          setAdminNotes((prev) => ({ ...prev, [esc.id]: e.target.value }))
+                        }
+                        placeholder="e.g., Bring student ID card to Security Desk between 2–5 PM"
+                        className="w-full rounded-lg border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-400"
+                      />
                     </div>
 
                     <div className="flex flex-wrap gap-2">
@@ -279,7 +325,7 @@ export default function SecurityAdminPage() {
                         type="button"
                         disabled={busy}
                         onClick={() => void handleResolution("APPROVE", esc.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition"
                       >
                         <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                         <span>Approve &amp; Issue OTP</span>
@@ -288,7 +334,7 @@ export default function SecurityAdminPage() {
                         type="button"
                         disabled={busy}
                         onClick={() => void handleResolution("REJECT", esc.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold transition"
                       >
                         <XCircle className="w-4 h-4" aria-hidden="true" />
                         <span>Reject Claim</span>
@@ -302,7 +348,12 @@ export default function SecurityAdminPage() {
         ) : null}
 
         {activeTab === "AGING" ? (
-          <section aria-labelledby="aging-tab-heading" className="space-y-4">
+          <section
+            id="panel-aging"
+            role="tabpanel"
+            aria-labelledby="tab-aging"
+            className="space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2
                 id="aging-tab-heading"
@@ -315,7 +366,7 @@ export default function SecurityAdminPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSimulateSevenDays()}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition"
               >
                 Simulate +7 Days Escalation
               </button>
@@ -360,7 +411,7 @@ export default function SecurityAdminPage() {
                     <span>Copy Digest</span>
                   </button>
                 </div>
-                <pre className="whitespace-pre-wrap text-xs font-mono text-zinc-200 bg-[#09090B] p-3.5 rounded-xl border border-white/10">
+                <pre className="whitespace-pre-wrap text-xs font-mono text-zinc-200 bg-[#09090B] p-3.5 rounded-xl border border-white/10 overflow-x-auto">
                   {digestCard}
                 </pre>
               </div>
@@ -369,7 +420,12 @@ export default function SecurityAdminPage() {
         ) : null}
 
         {activeTab === "WATCHLIST" ? (
-          <section aria-labelledby="watchlist-tab-heading" className="space-y-4">
+          <section
+            id="panel-watchlist"
+            role="tabpanel"
+            aria-labelledby="tab-watchlist"
+            className="space-y-4"
+          >
             <h2
               id="watchlist-tab-heading"
               className="text-lg font-bold text-white flex items-center gap-2"

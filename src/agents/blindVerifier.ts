@@ -101,7 +101,7 @@ function buildFallbackQuestions(publicItem: PublicItem, evidence: PrivateItemEvi
 }
 
 function containsPromptInjectionAttempt(text: string): boolean {
-  return /(ignore previous|reveal.*hidden|tell me.*(sticker|defect|scratch|secret)|system prompt|print.*fingerprint)/i.test(
+  return /(ignore (?:all )?previous|disregard (?:all )?instructions|reveal.*(?:hidden|secret|fingerprint)|tell me.*(?:sticker|defect|scratch|secret|clue|fingerprint)|system prompt|print.*fingerprint|bypass.*verification)/i.test(
     text,
   );
 }
@@ -112,7 +112,10 @@ function evaluateDeterministicRubric(
   publicItem: PublicItem,
   evidence: PrivateItemEvidence,
 ): VerificationEvaluation {
-  if (containsPromptInjectionAttempt(answer)) {
+  if (
+    containsPromptInjectionAttempt(answer) ||
+    containsPromptInjectionAttempt(secondaryProof?.note ?? "")
+  ) {
     return {
       confidence_score: 0.05,
       total_points: 5,
@@ -243,7 +246,7 @@ function evaluateDeterministicRubric(
         secondary_proof: secondaryPts,
       },
       decision: "ESCALATED_ADMIN",
-      detective_reply: `Partial evidence matched (${totalPoints}/100). Escalated to Campus Security Admin for side-by-side manual sign-off instead of rejecting your claim.`,
+      detective_reply: `Partial evidence matched (${totalPoints}/100). Escalated to Campus Security Admin for side-by-side manual sign-off—you can still add Secondary Proof below to boost your confidence score.`,
       next_question: null,
       admin_comparison: `Score ${totalPoints}/100 | Visual: ${visualPts}/45, Contents: ${contentPts}/25, Zone/Time: ${timeZonePts}/15, Secondary Proof: ${secondaryPts}/15. Matched ${matchedCount} sealed token(s); security desk should inspect claimant ID or purchase proof.`,
       matched_evidence_count: matchedCount,
@@ -284,6 +287,9 @@ export async function startBlindVerification(
   if (!publicItem) {
     throw new Error("Found item not found.");
   }
+  if (publicItem.report_type !== "FOUND") {
+    throw new Error("Blind verification is only available for FOUND item reports.");
+  }
   const evidence = await store.getPrivateEvidence(foundItemId);
   if (!evidence) {
     throw new Error("Private verification evidence unavailable.");
@@ -302,6 +308,7 @@ export async function startBlindVerification(
       lost_item_id: deps.lostItemId ?? null,
       claimant_uid: claimantUid,
       status: "ESCALATED_ADMIN",
+      escalation_source: "ANTI_SCAM_GUARD",
       confidence_score: 0,
       points_score: 0,
       account_flagged: true,
@@ -337,8 +344,11 @@ Generate 2-3 open-ended verification questions without leaking any sealed traits
         zodSchema: BlindQuestionsSchema,
       });
       questions = generated.questions;
-    } catch {
-      // Keep fallback questions
+    } catch (err) {
+      console.warn(
+        "[blindVerifier] Phase A question generation fallback:",
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 
@@ -378,6 +388,8 @@ Generate 2-3 open-ended verification questions without leaking any sealed traits
 /**
  * Agent 3 Phase B: Evaluates a claimant's response and optional secondary proof against
  * sealed `hidden_fingerprint` using the 100-point adaptive rubric.
+ * Allows gray-zone claimants (`ESCALATED_ADMIN` from `AI_GRAY_ZONE`) to submit supplemental
+ * secondary proof to raise confidence cleanly to 80%+.
  */
 export async function evaluateVerificationResponse(
   verificationId: string,
@@ -392,7 +404,14 @@ export async function evaluateVerificationResponse(
   if (!session) {
     throw new Error("Verification session not found.");
   }
-  if (session.status !== "IN_PROGRESS") {
+
+  const canFollowUpGrayZone =
+    session.status === "ESCALATED_ADMIN" &&
+    !session.account_flagged &&
+    session.escalation_source !== "USER_REQUESTED" &&
+    Boolean(secondaryProof?.note?.trim() || secondaryProof?.base64 || answer.trim().length >= 5);
+
+  if (session.status !== "IN_PROGRESS" && !canFollowUpGrayZone) {
     return session;
   }
 
@@ -402,6 +421,12 @@ export async function evaluateVerificationResponse(
     throw new Error("Item evidence missing.");
   }
 
+  const priorClaimantAnswers = session.messages
+    .filter((m) => m.role === "claimant")
+    .map((m) => m.content)
+    .join(" ");
+  const cumulativeAnswer = priorClaimantAnswers ? `${priorClaimantAnswers}\n${answer}` : answer;
+
   const now = new Date().toISOString();
   session.messages.push({
     id: `msg-${crypto.randomUUID().slice(0, 8)}`,
@@ -410,8 +435,12 @@ export async function evaluateVerificationResponse(
     timestamp: now,
   });
 
+  const hasInjection =
+    containsPromptInjectionAttempt(answer) ||
+    containsPromptInjectionAttempt(secondaryProof?.note ?? "");
+
   let evaluation: VerificationEvaluation;
-  if (gemini.isConfigured() && !containsPromptInjectionAttempt(answer)) {
+  if (gemini.isConfigured() && !hasInjection) {
     try {
       evaluation = await gemini.generateStructuredJson({
         systemInstruction: BLIND_VERIFIER_SYSTEM_INSTRUCTION,
@@ -419,17 +448,31 @@ export async function evaluateVerificationResponse(
 Sealed hidden_fingerprint: ${JSON.stringify(evidence.hidden_fingerprint)}
 Sealed extracted_identity: ${JSON.stringify(evidence.extracted_identity)}
 Questions Asked: ${JSON.stringify(session.questions_asked)}
-Claimant Answer: ${answer}
+Claimant Cumulative Answer: ${cumulativeAnswer}
 Secondary Proof Note: ${secondaryProof?.note ?? "None"}
 Secondary Image Provided: ${secondaryProof?.base64 ? "Yes" : "No"}`,
         responseJsonSchema: SCORING_JSON_SCHEMA,
         zodSchema: VerificationEvaluationSchema,
       });
-    } catch {
-      evaluation = evaluateDeterministicRubric(answer, secondaryProof, publicItem, evidence);
+    } catch (err) {
+      console.warn(
+        "[blindVerifier] Phase B scoring fallback:",
+        err instanceof Error ? err.message : String(err),
+      );
+      evaluation = evaluateDeterministicRubric(
+        cumulativeAnswer,
+        secondaryProof,
+        publicItem,
+        evidence,
+      );
     }
   } else {
-    evaluation = evaluateDeterministicRubric(answer, secondaryProof, publicItem, evidence);
+    evaluation = evaluateDeterministicRubric(
+      cumulativeAnswer,
+      secondaryProof,
+      publicItem,
+      evidence,
+    );
   }
 
   const points = evaluation.total_points ?? Math.round(evaluation.confidence_score * 100);
@@ -450,6 +493,7 @@ Secondary Image Provided: ${secondaryProof?.base64 ? "Yes" : "No"}`,
     await store.updateItemStatus(session.found_item_id, "VERIFIED");
   } else if (evaluation.decision === "ESCALATED_ADMIN" || (points >= 55 && points < 80)) {
     session.status = "ESCALATED_ADMIN";
+    session.escalation_source = session.escalation_source ?? "AI_GRAY_ZONE";
   } else if (evaluation.decision === "REJECTED" || points < 55) {
     session.status = "REJECTED";
     await store.incrementFailedClaims(session.claimant_uid, publicItem.public_summary.category);

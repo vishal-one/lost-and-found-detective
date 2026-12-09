@@ -1,4 +1,5 @@
 import campusZonesRaw from "@/data/campusZones.json";
+import { formatZoneName } from "@/lib/formatters";
 import type { CampusZone } from "@/schemas/detective";
 
 const CAMPUS_ZONES: CampusZone[] = campusZonesRaw as CampusZone[];
@@ -127,9 +128,10 @@ export function computeDriftScore(lostZoneId: string, foundZoneId: string): Drif
   const driftBonus = isDownstreamDesk ? 0.15 : 0;
   const finalScore = Number(Math.min(1.0, baseScore + driftBonus).toFixed(3));
 
+  const formattedPath = path.map((id) => formatZoneName(id)).join(" -> ");
   const reason = isDownstreamDesk
-    ? `${walkMinutes} min walk via ${path.join(" -> ")} (+15% security desk drift bonus)`
-    : `${walkMinutes} min walk via ${path.join(" -> ")}`;
+    ? `${walkMinutes} min walk via ${formattedPath} (+15% security desk drift bonus)`
+    : `${walkMinutes} min walk via ${formattedPath}`;
 
   return {
     score: finalScore,

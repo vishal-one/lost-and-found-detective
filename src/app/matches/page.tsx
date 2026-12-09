@@ -201,7 +201,7 @@ export default function MatchesBoardPage() {
                   >
                     <span>{tab.label}</span>
                     <span
-                      className={`font-mono text-[11px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                      className={`font-mono text-[11px] px-1.5 py-0.5 rounded-full tabular-nums ${
                         selected ? "bg-white/20 text-white" : "bg-white/5 text-zinc-400"
                       }`}
                     >
@@ -294,15 +294,15 @@ export default function MatchesBoardPage() {
 
                           <div className="aspect-[16/10] w-full rounded-xl overflow-hidden border border-white/10 bg-[#09090B]">
                             {match.lost_item.public_redacted_image_url ? (
-                              <img
-                                src={match.lost_item.public_redacted_image_url}
-                                alt={`Public preview for lost item ${match.lost_item.title}`}
-                                width={480}
-                                height={300}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-contain"
-                              />
+                                <img
+                                  src={match.lost_item.public_redacted_image_url}
+                                  alt={`Public preview for lost item ${match.lost_item.title}`}
+                                  width={480}
+                                  height={300}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover object-center"
+                                />
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center px-4 text-center bg-gradient-to-br from-indigo-950/30 via-[#09090B] to-zinc-950">
                                 <span className="text-xs font-semibold text-indigo-200">
@@ -406,7 +406,7 @@ export default function MatchesBoardPage() {
                                 height={300}
                                 loading="lazy"
                                 decoding="async"
-                                className="w-full h-full object-contain"
+                                className="w-full h-full object-cover object-center"
                               />
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center px-4 text-center bg-gradient-to-br from-emerald-950/30 via-[#09090B] to-zinc-950">
@@ -481,7 +481,7 @@ export default function MatchesBoardPage() {
                               <span>View in Agent Brain</span>
                             </button>
                             <Link
-                              href={`/verify/${match.found_item.id}`}
+                              href={`/verify/${match.found_item.id}?lost_item_id=${encodeURIComponent(match.lost_item.id)}`}
                               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
                             >
                               <span>Claim &amp; Verify Ownership</span>
@@ -503,8 +503,8 @@ export default function MatchesBoardPage() {
                             </span>
                           </div>
                           <Link
-                            href={`/verify/${match.found_item.id}`}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
+                            href={`/verify/${match.found_item.id}?lost_item_id=${encodeURIComponent(match.lost_item.id)}`}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition focus-visible:ring-2 focus-visible:ring-indigo-400"
                           >
                             <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>View Pickup QR &amp; OTP &rarr;</span>

@@ -3,6 +3,7 @@ import { processVerificationPipeline } from "@/agents/orchestrator";
 import { scheduleHandover } from "@/agents/recoveryCoordinator";
 import { VerifyRespondRequestSchema, type HandoffRecord } from "@/schemas/detective";
 import { checkRateLimit, getRateLimitIdentifier } from "@/services/rateLimit";
+import { getStore } from "@/services/store";
 
 /**
  * Evaluates a claimant's blind verification answer and optional secondary proof.
@@ -37,6 +38,18 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   try {
+    const store = getStore();
+    const existingSession = await store.getVerificationSession(parsed.data.verification_id);
+    if (!existingSession) {
+      return NextResponse.json({ error: "Verification session not found." }, { status: 404 });
+    }
+    if (existingSession.found_item_id !== parsed.data.found_item_id) {
+      return NextResponse.json(
+        { error: "Verification session does not match found_item_id." },
+        { status: 400 },
+      );
+    }
+
     const result = await processVerificationPipeline({
       mode: "RESPOND",
       verificationId: parsed.data.verification_id,
@@ -52,28 +65,39 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     if (session.status === "VERIFIED") {
       try {
-        recoveryTicket = await scheduleHandover({
+        const rawTicket = await scheduleHandover({
           verificationId: session.id,
           foundItemId: session.found_item_id,
           claimantUid: session.claimant_uid,
           scheduledSlot: "Today, Next Available Security Desk Window",
         });
+        const cleanTicket = { ...rawTicket };
+        delete cleanTicket.otp_hash;
+        recoveryTicket = cleanTicket;
       } catch {
         // Keep verification result intact if ticket creation encounters transient state
       }
     }
 
+    const failedElectronics = await store.getFailedClaimsCount(session.claimant_uid, "ELECTRONICS");
+    const attemptsRemaining = session.account_flagged
+      ? 0
+      : Math.max(0, 3 - failedElectronics);
+
     const lastDetectiveMsg = [...session.messages].reverse().find((m) => m.role === "detective");
+    // Strip admin-only comparison note from claimant response so sealed clues never leak
+    const { admin_comparison: _omit, ...safeSession } = session;
 
     return NextResponse.json(
       {
-        verdict: session.status,
-        confidence_score: session.confidence_score,
-        rubric_scores: session.rubric_scores ?? null,
+        verdict: safeSession.status,
+        confidence_score: safeSession.confidence_score,
+        attempts_remaining: attemptsRemaining,
+        rubric_scores: safeSession.rubric_scores ?? null,
         feedback: lastDetectiveMsg?.content ?? "",
         recovery_ticket: recoveryTicket,
         traces: result.traces,
-        session,
+        session: safeSession,
         agent_traces: result.traces,
       },
       {

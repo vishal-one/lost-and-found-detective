@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
 import { AlertTriangle, Download, Printer, ShieldAlert, X } from "lucide-react";
 import { formatZoneName } from "@/lib/formatters";
+import { getCampusZoneById } from "@/services/campusGraph";
 import type { CctvRequestSlip, PublicItem } from "@/schemas/detective";
 
 interface PanicModeDrawerProps {
@@ -16,16 +18,33 @@ interface PanicModeDrawerProps {
  * is reported LOST, providing tailored panic actions and a printable/downloadable CCTV Request Slip.
  */
 export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open || !item) {
     return null;
   }
+
+  const displayZone = cctvSlip
+    ? getCampusZoneById(cctvSlip.building_zone)
+      ? formatZoneName(cctvSlip.building_zone)
+      : cctvSlip.building_zone
+    : "";
 
   function handleDownloadSlip() {
     if (!cctvSlip) return;
     const text = [
       "=== TRACEBACK CAMPUS CCTV REQUEST SLIP ===",
       `Reference Code: ${cctvSlip.reference_code}`,
-      `Building / Zone: ${formatZoneName(cctvSlip.building_zone)}`,
+      `Building / Zone: ${displayZone}`,
       `Lost Window Start: ${cctvSlip.lost_window_start}`,
       `Lost Window End: ${cctvSlip.lost_window_end}`,
       `Item Summary: ${cctvSlip.item_summary}`,
@@ -47,7 +66,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
       role="dialog"
       aria-modal="false"
       aria-labelledby="panic-drawer-heading"
-      className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-lg rounded-2xl bg-[#111114] border border-rose-500/50 shadow-2xl p-5 space-y-4 overscroll-contain"
+      className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#111114] border border-rose-500/50 shadow-2xl p-5 space-y-4 overscroll-contain"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -71,7 +90,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
           type="button"
           onClick={onClose}
           aria-label="Close emergency drawer"
-          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="no-print p-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -98,7 +117,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <dt className="text-zinc-400">Zone</dt>
-              <dd className="font-medium text-white">{formatZoneName(cctvSlip.building_zone)}</dd>
+              <dd className="font-medium text-white">{displayZone}</dd>
             </div>
             <div>
               <dt className="text-zinc-400">Item</dt>
@@ -118,7 +137,7 @@ export function PanicModeDrawer({ open, item, cctvSlip, onClose }: PanicModeDraw
             </div>
           </dl>
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="no-print flex flex-wrap gap-2 pt-2">
             <button
               type="button"
               onClick={handleDownloadSlip}

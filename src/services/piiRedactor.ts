@@ -49,14 +49,28 @@ export function clampBoundingBox(
 
 /**
  * Sanitizes and orders normalized `0..1000` bounding boxes so overlays never invert or overflow.
+ * Automatically scales `0..1` unit-normalized coordinates up to `0..1000` when detected.
  */
 export function sanitizeBoundingBoxes(boxes: PiiBoundingBox[]): PiiBoundingBox[] {
   return boxes
     .map((box) => {
-      const ymin = Math.max(0, Math.min(1000, Math.min(box.ymin, box.ymax)));
-      const ymax = Math.max(0, Math.min(1000, Math.max(box.ymin, box.ymax)));
-      const xmin = Math.max(0, Math.min(1000, Math.min(box.xmin, box.xmax)));
-      const xmax = Math.max(0, Math.min(1000, Math.max(box.xmin, box.xmax)));
+      const rawMax = Math.max(
+        Math.abs(box.ymin),
+        Math.abs(box.xmin),
+        Math.abs(box.ymax),
+        Math.abs(box.xmax),
+      );
+      const scale = rawMax > 0 && rawMax <= 1.05 ? 1000 : 1;
+
+      const yminVal = box.ymin * scale;
+      const ymaxVal = box.ymax * scale;
+      const xminVal = box.xmin * scale;
+      const xmaxVal = box.xmax * scale;
+
+      const ymin = Math.max(0, Math.min(1000, Math.min(yminVal, ymaxVal)));
+      const ymax = Math.max(0, Math.min(1000, Math.max(yminVal, ymaxVal)));
+      const xmin = Math.max(0, Math.min(1000, Math.min(xminVal, xmaxVal)));
+      const xmax = Math.max(0, Math.min(1000, Math.max(xminVal, xmaxVal)));
       return {
         label: box.label.trim().slice(0, 60) || "Masked Detail",
         ymin,
@@ -65,13 +79,14 @@ export function sanitizeBoundingBoxes(boxes: PiiBoundingBox[]): PiiBoundingBox[]
         xmax,
       };
     })
-    .filter((box) => box.ymax - box.ymin >= 5 && box.xmax - box.xmin >= 5);
+    .filter((box) => box.ymax - box.ymin >= 2 && box.xmax - box.xmin >= 2);
 }
 
 /**
  * Selectively masks ONLY `piiBoxes` (sensitive identity/financial regions) and `secretDetailBoxes`
- * (distinctive verification clues like stickers, scratches, or tags) using `sharp`,
- * leaving the rest of the product completely sharp and recognizable in WebP output.
+ * (distinctive verification clues like stickers, scratches, or tags) by extracting each region,
+ * heavily blurring it, and applying a dark frosted-glass shield via `sharp`, leaving the rest
+ * of the product completely sharp and recognizable in WebP output.
  */
 export async function redactImagePii(
   imageBuffer: Buffer,
@@ -91,9 +106,14 @@ export async function redactImagePii(
     };
   }
 
-  const metadata = await sharp(imageBuffer).metadata();
-  const width = metadata.width ?? 800;
-  const height = metadata.height ?? 600;
+  // Pre-normalize EXIF orientation so pixel coordinates align cleanly on rotated phone photos
+  const { data: orientedBuffer, info } = await sharp(imageBuffer)
+    .rotate()
+    .png()
+    .toBuffer({ resolveWithObject: true });
+
+  const width = info.width || 800;
+  const height = info.height || 600;
 
   const buildOverlay = async (
     box: PiiBoundingBox,
@@ -103,16 +123,37 @@ export async function redactImagePii(
     const safeLabel =
       kind === "PII" ? `REDACTED: ${box.label.replace(/[<>&"']/g, "")}` : "MASKED CLUE";
     const strokeColor = kind === "PII" ? "#38bdf8" : "#818cf8";
-    const fillColor = kind === "PII" ? "#09090b" : "#1e1b4b";
-    const fontSize = Math.max(10, Math.min(14, Math.floor(rect.height * 0.32)));
+    const tintColor = kind === "PII" ? "#09090b" : "#1e1b4b";
+    const showText = rect.width >= 76 && rect.height >= 22;
+    const fontSize = Math.max(9, Math.min(13, Math.floor(rect.height * 0.28)));
 
-    const svgBar = `<svg width="${rect.width}" height="${rect.height}" xmlns="http://www.w3.org/2000/svg">
-      <rect width="${rect.width}" height="${rect.height}" rx="6" fill="${fillColor}" fill-opacity="0.94" stroke="${strokeColor}" stroke-width="2"/>
-      <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${safeLabel}</text>
+    const blurSigma = Math.max(8, Math.min(26, Math.round(Math.min(rect.width, rect.height) * 0.28)));
+    const croppedPatch = await sharp(orientedBuffer)
+      .extract({
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      })
+      .blur(blurSigma)
+      .toBuffer();
+
+    const frostedSvg = `<svg width="${rect.width}" height="${rect.height}" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0.5" y="0.5" width="${Math.max(1, rect.width - 1)}" height="${Math.max(1, rect.height - 1)}" rx="6" fill="${tintColor}" fill-opacity="0.72" stroke="${strokeColor}" stroke-width="2"/>
+      ${
+        showText
+          ? `<text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#f4f4f5" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${safeLabel}</text>`
+          : ""
+      }
     </svg>`;
 
+    const frostedPatch = await sharp(croppedPatch)
+      .composite([{ input: Buffer.from(frostedSvg), left: 0, top: 0 }])
+      .png()
+      .toBuffer();
+
     return {
-      input: Buffer.from(svgBar),
+      input: frostedPatch,
       left: rect.left,
       top: rect.top,
     };
@@ -123,7 +164,7 @@ export async function redactImagePii(
     ...sanitizedSecrets.map((b) => buildOverlay(b, "CLUE")),
   ]);
 
-  const redactedBuffer = await sharp(imageBuffer)
+  const redactedBuffer = await sharp(orientedBuffer)
     .composite(overlays)
     .webp({ quality: 84 })
     .toBuffer();

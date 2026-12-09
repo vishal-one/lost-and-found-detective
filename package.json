@@ -15,7 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@google/genai": "^1.30.0",
+    "@google/genai": "^3.8.0",
     "firebase": "^11.0.0",
     "firebase-admin": "^13.0.0",
     "leaflet": "^1.9.4",

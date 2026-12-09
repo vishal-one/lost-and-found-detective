@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CreateItemRequestSchema,
   RecoveryConfirmRequestSchema,
+  TranscribeRequestSchema,
   VerifyRespondRequestSchema,
   WhatsAppImportRequestSchema,
 } from "@/schemas/detective";
@@ -72,5 +73,25 @@ describe("Zod validation schemas", () => {
       answer: " ",
     });
     expect(res.success).toBe(false);
+  });
+
+  it("normalizes browser audio MIME types including codecs=opus and Safari audio/mp4", () => {
+    const opusRes = TranscribeRequestSchema.safeParse({
+      audio_base64: "data:audio/webm;codecs=opus;base64,SGVsbG8=",
+      mime_type: "audio/webm;codecs=opus",
+    });
+    expect(opusRes.success).toBe(true);
+    if (opusRes.success) {
+      expect(opusRes.data.mime_type).toBe("audio/webm");
+    }
+
+    const safariRes = TranscribeRequestSchema.safeParse({
+      audio_base64: "SGVsbG8=",
+      mime_type: "audio/mp4;codecs=mp4a.40.2",
+    });
+    expect(safariRes.success).toBe(true);
+    if (safariRes.success) {
+      expect(safariRes.data.mime_type).toBe("audio/m4a");
+    }
   });
 });

@@ -212,13 +212,36 @@ export type VerifyEscalateRequest = z.infer<typeof VerifyEscalateRequestSchema>;
 
 export const ALLOWED_AUDIO_MIME_TYPES = [
   "audio/webm",
-  "audio/mp4",
   "audio/ogg",
   "audio/wav",
   "audio/mpeg",
+  "audio/mp3",
+  "audio/m4a",
+  "audio/aac",
+  "audio/opus",
+  "audio/flac",
 ] as const;
 
 export const MAX_AUDIO_DECODED_BYTES = 3 * 1024 * 1024;
+export const MAX_AUDIO_BASE64_CHARS = 4_500_000;
+
+/**
+ * Normalizes MediaRecorder / browser MIME types (stripping codec parameters and mapping
+ * Safari `audio/mp4` or `audio/x-wav` aliases to Gemini-supported audio MIME types).
+ */
+export function normalizeAudioMimeType(rawMime: string): string {
+  const base = rawMime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base === "audio/mp4" || base === "audio/x-m4a") {
+    return "audio/m4a";
+  }
+  if (base === "audio/x-wav" || base === "audio/wave") {
+    return "audio/wav";
+  }
+  if (base === "video/webm") {
+    return "audio/webm";
+  }
+  return base;
+}
 
 /**
  * Validates cross-browser MediaRecorder audio payloads for Gemini transcription.
@@ -226,12 +249,16 @@ export const MAX_AUDIO_DECODED_BYTES = 3 * 1024 * 1024;
  */
 export const TranscribeRequestSchema = z
   .object({
-    audio_base64: z.string().trim().min(1, "Audio recording is empty."),
+    audio_base64: z
+      .string()
+      .trim()
+      .min(1, "Audio recording is empty.")
+      .max(MAX_AUDIO_BASE64_CHARS, "Encoded audio exceeds maximum payload size."),
     mime_type: z
       .string()
       .trim()
       .min(1, "Audio MIME type is required.")
-      .transform((val) => val.split(";")[0]?.trim().toLowerCase() ?? ""),
+      .transform(normalizeAudioMimeType),
   })
   .superRefine((data, ctx) => {
     if (

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { processNewItemPipeline } from "@/agents/orchestrator";
+import { formatCategory } from "@/lib/formatters";
 import { CreateItemRequestSchema, ReportTypeEnum } from "@/schemas/detective";
 import { isGeminiConfigured } from "@/services/env";
 import {
@@ -11,6 +12,34 @@ import {
 import { stripPrivateEvidence } from "@/services/piiRedactor";
 import { checkRateLimit, getRateLimitIdentifier } from "@/services/rateLimit";
 import { getStore } from "@/services/store";
+
+const QUERY_CACHE_TTL_MS = 10 * 60 * 1000;
+const routeQueryCache = new Map<string, { vec: number[]; expiresAt: number }>();
+
+const CONCEPT_GROUPS: readonly string[][] = [
+  ["earbud", "earbuds", "airpod", "airpods", "headphone", "headphones", "audio", "tws", "buds"],
+  ["wallet", "purse", "cardholder", "billfold", "cash"],
+  ["id", "identity", "student", "smart", "badge", "card", "passport"],
+  ["key", "keys", "keychain", "fob"],
+  ["bottle", "flask", "hydroflask", "water"],
+  ["calculator", "casio", "laptop", "macbook", "charger", "phone", "mobile", "electronics"],
+];
+
+function tokenMatchesText(token: string, text: string): boolean {
+  if (text.includes(token)) return true;
+  if (token.endsWith("s") && token.length > 3 && text.includes(token.slice(0, -1))) return true;
+  return false;
+}
+
+function getConceptSynonyms(token: string): string[] {
+  const matches: string[] = [];
+  for (const group of CONCEPT_GROUPS) {
+    if (group.some((term) => term === token || (token.endsWith("s") && term === token.slice(0, -1)))) {
+      matches.push(...group);
+    }
+  }
+  return matches;
+}
 
 const ItemsQuerySchema = z.object({
   type: ReportTypeEnum.optional(),
@@ -57,45 +86,130 @@ export async function GET(request: Request): Promise<NextResponse> {
       items = items.filter((item) => item.zone_id === zone);
     }
 
+    let queryCacheHeader: "HIT" | "MISS" | "NONE" = "NONE";
+
     if (q && q.length > 0) {
+      const normalizedKey = q.toLowerCase().trim();
+      const cached = routeQueryCache.get(normalizedKey);
       let queryVec: number[];
-      if (isGeminiConfigured()) {
-        try {
-          queryVec = await generateMultimodalEmbedding({ text: q });
-        } catch {
+      if (cached && Date.now() <= cached.expiresAt) {
+        queryVec = cached.vec;
+        queryCacheHeader = "HIT";
+      } else {
+        queryCacheHeader = "MISS";
+        if (isGeminiConfigured()) {
+          try {
+            queryVec = await generateMultimodalEmbedding({ text: q });
+          } catch {
+            queryVec = computeDeterministicDemoEmbedding(q);
+          }
+        } else {
           queryVec = computeDeterministicDemoEmbedding(q);
         }
-      } else {
-        queryVec = computeDeterministicDemoEmbedding(q);
+        if (routeQueryCache.size >= 100) {
+          const oldest = routeQueryCache.keys().next().value;
+          if (oldest !== undefined) routeQueryCache.delete(oldest);
+        }
+        routeQueryCache.set(normalizedKey, {
+          vec: queryVec,
+          expiresAt: Date.now() + QUERY_CACHE_TTL_MS,
+        });
       }
 
-      const lowerQ = q.toLowerCase();
+      const demoQueryVec = computeDeterministicDemoEmbedding(q);
+      const lowerQ = normalizedKey;
+      const queryTokens = lowerQ
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2);
+
       const scored = await Promise.all(
         items.map(async (item) => {
           const ev = await store.getPrivateEvidence(item.id);
           const vecSim = ev ? cosineSimilarity(queryVec, ev.embedding) : 0;
+          const titleAndBrand = [
+            item.public_summary.title,
+            item.public_summary.brand_hint ?? "",
+            formatCategory(item.public_summary.category),
+          ]
+            .join(" ")
+            .toLowerCase();
+          const searchable = [
+            titleAndBrand,
+            item.public_summary.clean_description,
+            item.public_summary.primary_color,
+            item.public_summary.category,
+            item.zone_id.replace(/_/g, " "),
+          ]
+            .join(" ")
+            .toLowerCase();
+
+          // Fair baseline similarity across both seeded deterministic items and Gemini-uploaded items
+          const detSim = cosineSimilarity(demoQueryVec, computeDeterministicDemoEmbedding(searchable));
+          const semanticSim = Math.max(vecSim * 0.65, detSim * 0.9);
+
+          const exactHit = searchable.includes(lowerQ);
+          const tokenHits = queryTokens.filter((t) => tokenMatchesText(t, searchable)).length;
+          const titleTokenHits = queryTokens.filter((t) => tokenMatchesText(t, titleAndBrand)).length;
+          const allTokensMatched = queryTokens.length > 0 && tokenHits === queryTokens.length;
+          const tokenRatio = queryTokens.length > 0 ? tokenHits / queryTokens.length : 0;
+
+          const conceptHits = queryTokens.filter((t) => {
+            if (tokenMatchesText(t, searchable)) return false;
+            const synonyms = getConceptSynonyms(t);
+            return synonyms.some((syn) => tokenMatchesText(syn, searchable));
+          }).length;
+          const conceptRatio = queryTokens.length > 0 ? conceptHits / queryTokens.length : 0;
+
           const lexicalBoost =
-            item.public_summary.title.toLowerCase().includes(lowerQ) ||
-            item.public_summary.clean_description.toLowerCase().includes(lowerQ)
-              ? 0.25
-              : 0;
-          return { item, score: vecSim + lexicalBoost };
+            (exactHit ? 0.9 : allTokensMatched ? 0.72 : tokenRatio * 0.25) +
+            titleTokenHits * 0.14 +
+            conceptRatio * 0.35;
+
+          return {
+            item,
+            score: semanticSim + lexicalBoost,
+            semanticSim,
+            tokenHits,
+            conceptHits,
+            exactHit,
+            allTokensMatched,
+          };
         }),
       );
 
-      items = scored
-        .filter((s) => s.score > 0.08)
-        .sort((a, b) => b.score - a.score)
-        .map((s) => s.item);
+      const primaryFiltered = scored
+        .filter(
+          (s) =>
+            s.exactHit ||
+            s.allTokensMatched ||
+            s.tokenHits > 0 ||
+            s.conceptHits > 0 ||
+            s.semanticSim >= 0.32,
+        )
+        .sort((a, b) => b.score - a.score);
+
+      items = (
+        primaryFiltered.length > 0
+          ? primaryFiltered
+          : scored.filter((s) => s.score > 0.14).sort((a, b) => b.score - a.score)
+      ).map((s) => s.item);
     }
 
     const traces = include_traces === "true" ? await store.listAgentTraces() : undefined;
 
-    return NextResponse.json({
-      items,
-      store_mode: store.mode,
-      ...(traces ? { traces } : {}),
-    });
+    return NextResponse.json(
+      {
+        items,
+        store_mode: store.mode,
+        ...(traces ? { traces } : {}),
+      },
+      {
+        headers: {
+          "X-Query-Cache": queryCacheHeader,
+        },
+      },
+    );
   } catch {
     return NextResponse.json(
       { error: "Unable to query public items at this time." },
